@@ -8,7 +8,7 @@
 
 1. **服务端测试（`server/test_diagnostics.py` 及全量 `pytest`）**：
    - 执行命令：`cd server && .venv/bin/pytest -q`
-   - 实际结果：全量 **33 项通过**（含新增 12 项诊断用例，零失败）。
+   - 实际结果：合并最新 `feat/p2-live-core` 后全量 **53 项通过**（含新增 12 项诊断用例，零失败）。
    - 覆盖验证：
      - 未携带凭据、格式非法、未登记凭据调用 `POST /v1/diagnostics` 均返回 `401`；未登录调用 `GET /v1/admin/diagnostics` 返回 `401`。
      - 已禁用设备上报返回 `403 DEVICE_DISABLED`；伪造其他设备 `deviceId` 返回 `403`；未受影响的其他启用设备仍正常返回 `202`。
@@ -23,7 +23,7 @@
      - “诊断中心”在 375px 与 1280px 均正确展示匿名设备编号、型号、系统/应用版本、配置版本与刷新时间、线路编号、失败原因、解码异常、首帧耗时与卡顿次数；按匿名设备编号筛选与重置生效；确认页面 DOM 不含被清洗的播放地址或 Token；两种宽度均满足 `scrollWidth <= innerWidth`（无横向溢出）。
 3. **Android 端单元测试与 Debug APK 构建**：
    - 执行命令：`cd android && JAVA_HOME=$(mise where java@21.0.2) ANDROID_HOME=$HOME/Library/Android/sdk ./gradlew testDebugUnitTest assembleDebug --max-workers=1`
-   - 实际结果：**194 项单元测试中 193 项通过、0 失败、1 项环境条件跳过（`PublishedConfigTest`）**，Debug APK 构建成功。
+   - 实际结果：合并最新 `feat/p2-live-core` 后 **216 项单元测试中 215 项通过、0 失败、1 项环境条件跳过（`PublishedConfigTest`）**，Debug APK 构建成功。
    - 新增用例覆盖：
      - `DiagnosticsConsentStoreTest`：DataStore 授权默认 `false`（未授权），开启/关闭并重建实例后持久化生效。
      - `DiagnosticsSanitizerAndReporterTest`：未授权时对 `MockWebServer` 发出 **0 请求**；授权后 `POST /v1/diagnostics` 仅包含 12 个白名单键，错误文本与字段中的 URL/凭据/Token/PIN 彻底剥离；服务端 500、请求后断连及服务不可达均静默返回且不抛异常；`DeviceAccess` 仅在成功登记后提供同源诊断凭据。

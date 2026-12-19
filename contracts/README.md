@@ -15,7 +15,7 @@
 
 schemaVersion 为协议主版本，revision 为发布序号。频道、线路和点播接口使用稳定唯一编号。频道编号、名称、分组和非空线路必填，默认频道须存在。priority 小值优先。相对资源路径相对配置地址解析。未知主版本、空频道表、重复编号、无效引用或非法超时值均拒绝替换当前配置。先校验再整体切换，保留上一版。先应用家庭限制再选择可用频道。PIN 不随公开配置下发。
 
-update.mode 取 silent、recommended 或 required。应用校验版本、包名、摘要与可信签名，异常时阻止安装。演示摘要为占位符。点播接口适配器输出作品标识、名称、年份、类型、季、集及对应线路，缺失身份信息时禁止自动跨源合并。
+实际更新入口见 [APK 更新协议](updates.md)。原草案 update.mode 取 silent、recommended 或 required。应用校验版本、包名、摘要与可信签名，异常时阻止安装。演示摘要为占位符。点播接口适配器输出作品标识、名称、年份、类型、季、集及对应线路，缺失身份信息时禁止自动跨源合并。
 
 ## #10 已实现的管理接口
 
@@ -42,6 +42,12 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 
 管理会话通过 GET /v1/admin/devices 读取 limit、graceDays、devices（deviceId、enabled）。PUT 同路径提交 limit（null 不限，0 至 1000000）和 graceDays（1 至 3650，默认 30）。PUT /v1/admin/devices/{deviceId} 提交布尔 enabled。策略和设备均在数据卷的 devices.db 中，禁止对外静态托管该文件。
 
+### 电影片库（#18）
+
+沿用维护者鉴权、公开地址限制与频道草稿版本。GET `/v1/admin/catalogs` 读取 `{version,catalogs}`，PUT 同结构整体保存，返回更新后的频道草稿。每项含 32 位小写十六进制 id、name、kind（cms 或 json）、url、public（须为 true）、enabled。最多 16 项，禁止带查询参数、凭据或令牌。POST `/v1/admin/catalogs/check` 接收单项，对获准来源发起无重定向 GET，返回 count，仅表示列表格式与记录数。
+
+发布仅下发启用项 `catalogs:[{id,name,type,endpoint}]`，type 对应 kind。无片库可省略。苹果 CMS 向 endpoint 追加 ac=detail，读取 list 中的 vod_name、vod_pic、vod_actor、vod_content、vod_play_url（单片的「标签$地址」，多线路以 $$$ 分隔，跳过含 # 的多集线路）。自定义 JSON 返回 `{"movies":[{"title":"片名","poster":"/cover.jpg","actors":"演员","summary":"简介","url":"/film.mp4"}]}`。地址以接口为基准解析，仅 HTTP(S)，应使用公开 MP4 或 HLS。电视并行请求首批列表，每接口限 2 MiB、6 秒、最多展示 100 部，不执行远程插件。
+
 ## 频道编排与版本恢复（#11、#14）
 
 草稿频道保留 url 作为首选线路。可选 group、number、logo、backups 分别指定分类、频道号、台标和按优先级排列的备用地址。省略频道号时按列表顺序分配未占用的正整数。所有资源都受公开来源名单约束。草稿顶层可选 playback，首帧及卡顿阈值范围 1000–60000 毫秒，重试间隔 3000–300000 毫秒。
@@ -50,11 +56,66 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 
 本机通过服务端编排、重复编号、来源限制、并发回滚和静态配置内容测试。桌面和手机视口、重启持久化、停止 API 后 Android JVM 读取回归通过。电视真机切换备用源待测。
 
+恢复历史版本时，片库草稿（含停用项）也恢复到当次发布的快照。早于片库功能的版本视为空片库。
+
 ## #24 节目单与电视回看
 
 管理端沿用频道草稿和发布接口。草稿与静态配置可选顶层 `guide` 数组，最多 5000 项，按频道稳定编号关联。每项含 `channelId`、`title`（1–96 字符）、`start` 和 `end`（Unix 秒，含开始不含结束）。同频道时段不重叠。可选 `replayUrl` 是该节目独立的绝对公开播放地址，遵守频道来源白名单和无凭据限制。保存及发布均校验来源。删台同步删除关联节目，清空用空数组。编辑时保留其余草稿字段。旧编辑器省略 guide 或 playback 时沿用草稿已有值，显式传空数组或 null 分别重置节目单或播放策略。
 
 管理端按浏览器本地时间录入，电视按设备本地日历展示与今日相交的时段。仅已结束且有地址的节目提供回看。节目单随有效配置原子缓存，未配置时照常直播。原 `epg` 地址字段仍保留，本票不抓取外部 XML。
+
+## 订阅管理（#12）
+
+以下接口位于 `/v1/admin/subscriptions`，均要求维护者登录。
+
+- GET 根路径列出部署批准的来源，返回 source、active、runs（刷新尝试次数）和 error（最近错误，成功为空）。
+- POST `/preview` 传草稿 version 和二选一的 text 或 source。返回拟合并的 channels、重复记录数 duplicates 和内容摘要 digest，不保存。外部来源只接受已配置的名称。
+- POST `/apply` 重传上述输入，加 digest 和 public=true。服务端重新读取并校验，内容或版本变化返回 409。成功返回草稿，外部来源同时加入每小时刷新。无变化不增加草稿版本。
+- POST `/refresh` 立即刷新所有已启用来源，返回最新状态。每个来源独立提交，失败保留旧草稿。格式错误或未批准返回 422，下载异常和超时分别为 502、504，批量刷新时在各自 error 中展示原因。
+
+支持 UTF-8 扩展 M3U（EXTINF、group-title、tvg-logo）、TXT（分类名,#genre# 和频道名,地址，多线路用 # 分隔）、JSON 数组或 channels 数组（每项含 name、url 或 urls 数组，可选 group 和 logo）。全半角、大小写、空白、下划线和短横线差异按同名合并，采用首个名称和首个非空台标，线路按出现顺序去重。已有编排优先，新频道追加。定时刷新以来源和标准化名称关联原频道编号，人工改过的整组线路保留，已删除频道不自动重建。上游缺少的频道保留供人工处理。所有线路和台标仍需通过 PUBLIC_ORIGINS 检查。电视端协议不变。
+
+## 影视分类、筛选与排序元数据（#20）
+
+在 #18 片库协议基础上，电视端可选解析以下用于海报墙筛选与排序的字段（缺失或格式异常时安全降级，不影响片单展示与播放）：
+
+- **苹果 CMS（`type: "cms"`）**：类型优先读取 `vod_class`（按常见分隔符拆分为多标签），缺失时回退 `type_name`；地区读取 `vod_area`；年份读取 `vod_year`（提取 1900–2100 有效四位年份）；更新时间优先读取 `vod_time`，缺失时回退 `vod_time_add`（兼容标准日期时间与秒/毫秒 Unix 时间戳）；热度优先读取 `vod_hits`（及周/月/日点击），缺失时回退 `vod_score`/`vod_douban_score`。
+- **自定义 JSON（`type: "json"`）**：电影读取 `movies`，电视剧读取 `series`（或 `items`）。类型兼容 `categories`/`genres`/`category`/`genre`/`type`（数组或分隔字符串）；地区兼容 `area`/`region`；年份读取 `year`；更新时间兼容 `updatedAt`/`updated_at`/`updateTime`/`time`；热度兼容 `popularity`/`hits`/`hot`/`score`/`rating`。
+- 筛选选项由当前已加载片库动态汇总去重后排序（年份新到旧，类型与地区确定性排序）；排序支持**最近更新**与**热度**两种稳定模式，筛选无匹配时保留筛选栏焦点并可一键重置。
+
+## 播放源健康检测（#13）
+
+以下接口位于 `/v1/admin/health`，均要求维护者登录。所有检测结果明确标注 `probeSource: "server"`，仅代表服务端所在网络的探测结果，最终以电视端实际播放为准。
+
+- `GET /v1/admin/health`：返回全局探测说明、降级阈值、定时开关与间隔、汇总统计 `summary`（含 `totalChannels`、`totalLines`、`okLines`、`failedLines`、`unknownLines`、`degradedLines`、`familyOnlyLines`、`lastCheckedAt`）、各频道线路健康状态 `channels` 与最近历史记录 `history`。
+- `POST /v1/admin/health/check`：手动触发一次探测。可选传入 `{"channelId":"..."}` 定向检测单频道，留空则检测全部草稿线路。若已有检测正在运行返回 409。单条线路超时或异常互相隔离，错误摘要经过脱敏处理（不保留 URL、主机 IP 与凭据参数）。探测期间不持有数据库写锁，不阻塞草稿编辑与配置发布。
+- `PUT /v1/admin/health/lines/{lineId}`：传入 `{"familyOnly": true|false}` 切换单条线路的家庭专属保护标记，返回最新健康快照；找不到线路返回 404。
+
+频道草稿另支持可选字段 `familyOnly`（布尔，默认 false）、`skipGlobalDisable`（布尔，默认 false）与 `familyOnlyUrls`（属于该频道的线路地址数组），并可通过环境变量 `HEALTH_FAMILY_ONLY_ORIGINS`（逗号分隔）按来源声明家庭专属线路。定时后台检测通过 `HEALTH_CHECK_ENABLED`（默认关闭）与 `HEALTH_CHECK_INTERVAL`（默认 3600 秒）配置，降级阈值通过 `HEALTH_DEGRADE_THRESHOLD`（默认 2）配置。
+
+普通公网线路连续失败达到阈值后自动标记为 `degraded=true`，发布公开配置时将其 `priority` 排在健康线路之后（保留稳定线路编号，不从配置删除）；重新探测成功后自动清除降级标记，再次发布即恢复原有优先级。家庭专属线路即使服务器连续探测不可达，也不会被降级、停用或移出配置，后台标示“服务端不可达（以电视端为准）”。电视端 `GET /config.json` 协议结构不变。
+
+## 家庭分组与差异化配置（#16）
+
+管理接口在 `/v1/admin` 下新增设备分组管理，并扩展设备归属字段（均存储于私有 `devices.db`，禁止对外静态托管）：
+
+| 方法和路径 | JSON 输入 | 成功响应 |
+| --- | --- | --- |
+| GET /v1/admin/groups | 无 | `groups` 列表（`groupId`、`name`、`overrides`、`deviceCount`） |
+| POST /v1/admin/groups | `name`、可选 `overrides` | 201，返回新建分组；重名返回 409 |
+| PUT /v1/admin/groups/{groupId} | `name`、可选 `overrides` | 200，更新名称或覆盖配置；不存在 404，重名 409 |
+| DELETE /v1/admin/groups/{groupId} | 无 | 204，删除分组并将组内设备 `groupId` 重置为 `null`（自动回退全局默认组） |
+| GET /v1/admin/devices | 无 | 每台设备新增 `groupId`（字符串或 `null`） |
+| PUT /v1/admin/devices/{deviceId} | `enabled` 与/或 `groupId`（`null` 表示移回全局默认组） | 200，返回更新后的 `deviceId`、`enabled`、`groupId` |
+
+分组覆盖配置 `overrides` 采用按项覆盖语义，未覆盖字段为 `null` 或省略，继承全局已发布配置，列表采用整项替换：
+
+- `defaultChannelId`：覆盖默认频道，写入时校验必须存在于该分组最终有效频道列表中；若后续全局重新发布删除了该频道，实时合并时自动安全回退到最终有效频道列表内的有效默认台。
+- `channels`：可选整表替换频道与播放源，支持公开或家庭受限线路（HTTP/HTTPS/RTSP/UDP/RTP、备用线路与可选请求头），绝不写入公开 `/config.json`。
+- `features`：部分字段覆盖 `elder`、`favoritesOnly`、`movies`、`series`、`search`，未指定项继承全局。
+- `family`：预留给 #28 的家庭限制覆盖字段（`blockedChannels`、`blockedCategories`、`blockedKeywords`、`pinRequired`、`pinHash`）；`pinHash` 仅存于服务端，绝不下发到公开 `/config.json` 或电视端 `GET /v1/config`。
+
+`GET /v1/config` 根据已鉴权设备当前所属分组实时合并全局已发布配置与分组覆盖配置返回。未分组或新登记设备自动继承全局配置。电视端在 `DeviceAccess` 校验通过后优先应用设备合并配置，设备服务故障、未配置、超期或被禁用时独立回退公开配置，不阻塞正常直播，且不影响本机按设备保存的开机自启偏好。Nginx `/v1/` 反向代理放行 `GET`、`POST`、`PUT`、`DELETE`（其中 `/v1/admin/` 仅对可信维护网络开放）。
 
 ## #30 远程故障诊断
 

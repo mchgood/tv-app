@@ -58,4 +58,5 @@
     <string name="settings_diagnostics_title">允许远程故障诊断</string>
     <string name="settings_diagnostics_hint">默认关闭。仅在明确开启后，于播放异常时上报匿名设备编号、型号、系统及应用版本、配置版本与刷新时间、线路编号、失败原因、解码异常、首帧耗时与卡顿次数；绝不上报观看历史、搜索记录、播放地址或访问凭据。</string>
     <string name="settings_action_back_to_live">返回直播</string>
+    <string name="check_update">检查应用更新</string>
 </resources>

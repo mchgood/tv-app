@@ -25,13 +25,21 @@ class Channel(Input):
     number: int | None = Field(default=None, ge=1, le=9999)
     logo: str | None = None
     backups: list[str] = Field(default_factory=list, max_length=20)
+    familyOnly: bool = False
+    skipGlobalDisable: bool = False
+    familyOnlyUrls: list[str] = Field(default_factory=list, max_length=21)
 
     @model_validator(mode="after")
     def validate_assets(self):
         for url in self.backups + ([self.logo] if self.logo else []):
             self.public_url(url)
-        if len(set([self.url, *self.backups])) != len(self.backups) + 1:
+        all_urls = [self.url, *self.backups]
+        if len(set(all_urls)) != len(all_urls):
             raise ValueError("线路不能重复")
+        if any(url not in all_urls for url in self.familyOnlyUrls) or len(
+            set(self.familyOnlyUrls)
+        ) != len(self.familyOnlyUrls):
+            raise ValueError("家庭专属线路必须属于当前频道且不能重复")
         return self
 
     @field_validator("url")
@@ -97,6 +105,15 @@ class Release(Input):
     version: int = Field(ge=0)
 
 
+def line_entries(channel: Channel) -> list[tuple[str, str, int]]:
+    """按草稿原始顺序生成频道的稳定线路编号、地址与原始优先级。"""
+    entries = [(channel.id + "-1", channel.url, 1)]
+    for pos, url in enumerate(channel.backups, 2):
+        key = hashlib.sha256(url.encode()).hexdigest()[:16]
+        entries.append((channel.id + "-" + key, url, pos))
+    return entries
+
+
 class Catalog:
     def __init__(self, path):
         path.mkdir(exist_ok=True, parents=True)
@@ -148,14 +165,17 @@ class Catalog:
                         422, "播放来源未获准公开，请检查频道 " + channel.name
                     )
 
-    def arranged(self, draft):
+    def arranged(self, draft, degraded_ids=None):
+        degraded = degraded_ids or set()
         reserved = {c.number for c in draft.channels}
         free = (i for i in range(1, 10000) if i not in reserved)
         for c in draft.channels:
-            lines = [dict(id=c.id + "-1", url=c.url, priority=1)]
-            for pos, url in enumerate(c.backups, 2):
-                key = hashlib.sha256(url.encode()).hexdigest()[:16]
-                lines.append(dict(id=c.id + "-" + key, url=url, priority=pos))
+            entries = line_entries(c)
+            ordered = sorted(entries, key=lambda item: (item[0] in degraded, item[2]))
+            lines = [
+                dict(id=line_id, url=url, priority=pos)
+                for pos, (line_id, url, _) in enumerate(ordered, 1)
+            ]
             item = dict(
                 id=c.id,
                 name=c.name,
@@ -199,6 +219,8 @@ class Catalog:
             return 0
 
     def publish(self, request, restore=None):
+        from health import degraded_line_ids
+        from movies import published_sources
         with self.transaction() as db:
             draft = self.read(db)
             if request.version != draft.version or request.revision != self.revision():
@@ -218,16 +240,20 @@ class Catalog:
             if not draft.channels:
                 raise HTTPException(422, "请先添加频道")
             self.check_origins(draft)
+            degraded = degraded_line_ids(db, draft)
             config = dict(
                 schemaVersion=1,
                 revision=request.revision + 1,
                 defaultChannelId=draft.defaultChannelId,
-                channels=list(self.arranged(draft)),
+                channels=list(self.arranged(draft, degraded)),
             )
             if draft.guide:
                 config["guide"] = [
                     row.model_dump(exclude_none=True) for row in draft.guide
                 ]
+            sources = published_sources(db, config["revision"], restore)
+            if sources:
+                config["catalogs"] = sources
             if draft.playback:
                 config["playback"] = draft.playback.model_dump()
             db.execute(

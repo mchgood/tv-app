@@ -138,6 +138,7 @@ data class CatalogSource(
     val id: String,
     val type: String,
     val endpoint: String,
+    val name: String = "",
 )
 
 @Serializable
