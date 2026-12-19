@@ -28,7 +28,7 @@
      - 验证遥控器暂停/继续、上下集切集、菜单键调出播放内选集浮层切到第 3 集、选集浮层按返回先关闭浮层再按返回退出播放器。
 - **执行命令与结论**：
   - `cd android && JAVA_HOME=$(mise where java@21.0.2) ANDROID_HOME=$HOME/Library/Android/sdk ./gradlew testDebugUnitTest assembleDebug --max-workers=1`
-  - 结论：全部单元测试与 Debug APK 构建通过（具体结果见合并最新集成分支后的最终回归记录）。
+  - **合并后回归结果**（已合入最新 `feat/p2-live-core` `bdffb18`，含 #13 与 #20）：共 54 个测试套件、215 项单元测试，**214 项通过、0 失败、0 错误、1 项跳过**（`PublishedConfigTest`，因未启动外部 `HOMETV_SMOKE_PORT` 冒烟静态站进程而按预期跳过）；其中本票新增 10 项测试（`SeriesReaderTest` 4 项、`SeriesPlaybackControllerTest` 2 项、`SeriesNavigationTest` 2 项、`SeriesPlayerActivityTest` 2 项）及既有电影/筛选测试（`MovieTest`、`MoviePlayerTest`、`CatalogFilterEngineTest`、`MovieDialogFilterTest`、`MainActivityNavigationTest`、`LiveViewModelNavigationTest`）全部通过，`assembleDebug` 成功生成 Debug APK。
 
 ## 真实网络测试
 
