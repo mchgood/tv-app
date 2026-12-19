@@ -136,6 +136,22 @@ try {
         .getByText("编辑测试", { exact: true })
         .waitFor({ state: "detached" });
       assert.equal(await page.locator("article").count(), 1);
+      await page.getByText("订阅导入与刷新").click();
+      await page
+        .getByPlaceholder("粘贴 M3U、TXT 或 JSON")
+        .fill("新闻,https://tv.example.org/a\n新闻,https://tv.example.org/b");
+      await click("预览订阅");
+      await page.getByText("合并 1 条重复项").waitFor();
+      await page.getByText("确认订阅内容可公开").click();
+      await click("导入草稿");
+      const added = page.locator("article").last();
+      await added.getByText("新闻", { exact: true }).waitFor();
+      await added.getByText("删除").click();
+      await click("确认删除");
+      await page
+        .locator("article")
+        .getByText("新闻")
+        .waitFor({ state: "detached" });
       assert.deepEqual(
         await page.evaluate(() => fetch("/config.json").then((r) => r.json())),
         data,

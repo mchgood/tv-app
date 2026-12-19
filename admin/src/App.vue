@@ -2,6 +2,7 @@
 import GuideEditor from "./GuideEditor.vue";
 import MovieCatalogs from "./MovieCatalogs.vue";
 import UpdatePublisher from "./UpdatePublisher.vue";
+import Subscriptions from "./Subscriptions.vue";
 import type { Programme } from "./api";
 import DevicePanel from "./DevicePanel.vue";
 import { ref } from "vue";
@@ -238,6 +239,12 @@ function publish() {
           >
         </div>
       </header>
+      <Subscriptions
+        :busy="busy"
+        :version="state.version"
+        :run="run"
+        @saved="state = $event"
+      />
       <details>
         <summary>播放策略与发布历史</summary>
         <div class="policy">

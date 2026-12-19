@@ -3,6 +3,7 @@ import secrets
 import time
 from pathlib import Path
 
+import subscriptions
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -19,11 +20,14 @@ class Login(BaseModel):
     password: SecretStr
 
 
-def create_app():
+def create_app(*, transport=subscriptions.download, interval=3600):
     password = os.environ["ADMIN_PASSWORD"].encode()
     if len(password) < 16:
         raise RuntimeError("请设置至少 16 字节的维护密码")
+    catalog = Catalog(Path(os.environ["HOMETV_DATA"]))
+    feeds = subscriptions.Subscriptions(catalog, transport, interval)
     app = FastAPI(
+        lifespan=feeds.lifespan,
         title="家视维护后台",
         docs_url=None,
         redoc_url=None,
@@ -78,8 +82,6 @@ def create_app():
 
     protected = APIRouter(dependencies=[Depends(authenticate)])
 
-    catalog = Catalog(Path(os.environ["HOMETV_DATA"]))
-
     @protected.get("/channels")
     def draft():
         with catalog.transaction() as db:
@@ -104,6 +106,7 @@ def create_app():
         return catalog.publish(body, restore=revision)
 
     register_updates(app, protected, Path(os.environ["HOMETV_DATA"]) / "updates")
+    protected.include_router(feeds.router)
     mount_devices(app, protected, Path(os.environ["HOMETV_DATA"]))
     api.include_router(protected)
     app.include_router(api)
