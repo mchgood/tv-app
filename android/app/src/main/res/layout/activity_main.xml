@@ -127,13 +127,13 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
-    <!-- 底部居中轻提示胶囊 -->
+    <!-- 顶部居中轻提示胶囊（避免与底部换台信息栏和右上角数字输入回显叠压） -->
     <TextView
         android:id="@+id/toastView"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="@dimen/toast_bottom_margin"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="@dimen/toast_top_margin"
         android:background="@drawable/bg_toast_capsule"
         android:paddingLeft="20dp"
         android:paddingTop="10dp"

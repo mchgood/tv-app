@@ -168,6 +168,7 @@ class MainActivityChannelSwitchingTest {
 
         // 第 1 次启动：默认台 nature 播放失败 -> 按下键脱离故障台切至 cctv1
         server.enqueue(MockResponse().setResponseCode(200).setBody(fourChannelConfig("nature")))
+        server.enqueue(MockResponse().setResponseCode(304))
         val player1 = FakeLivePlayer()
         installTestContainer(player1, memoryStore)
         val controller1 = Robolectric.buildActivity(MainActivity::class.java).setup()

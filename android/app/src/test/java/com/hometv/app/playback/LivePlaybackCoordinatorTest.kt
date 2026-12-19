@@ -98,13 +98,15 @@ class LivePlaybackCoordinatorTest {
         val activeRequestId = player.playedRequests.last().requestId
         assertTrue(activeRequestId > staleRequestId)
 
-        // 模拟旧线路延迟发出播放成功与错误事件
+        // 模拟旧线路延迟发出首帧、播放成功与错误事件
+        player.emit(PlayerEvent.FirstFrameRendered(staleRequestId))
         player.emit(PlayerEvent.Playing(staleRequestId))
         assertEquals(LivePlaybackState.Connecting(channelB, "news-1"), coordinator.playbackState.value)
 
         player.emit(PlayerEvent.Error(staleRequestId, PlayerErrorType.NETWORK, "STALE_ERR"))
         assertEquals(LivePlaybackState.Connecting(channelB, "news-1"), coordinator.playbackState.value)
 
+        player.emit(PlayerEvent.FirstFrameRendered(activeRequestId))
         player.emit(PlayerEvent.Playing(activeRequestId))
         assertEquals(LivePlaybackState.Playing(channelB, "news-1"), coordinator.playbackState.value)
     }

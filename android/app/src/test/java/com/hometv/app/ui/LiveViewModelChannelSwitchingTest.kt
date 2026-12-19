@@ -280,6 +280,7 @@ class LiveViewModelChannelSwitchingTest {
     fun `全线路播放失败时按上下键可切换频道并脱离故障浮层`() = runTest(StandardTestDispatcher()) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         server.enqueue(MockResponse().setResponseCode(200).setBody(fourChannelConfig("cctv1")))
+        server.enqueue(MockResponse().setResponseCode(304))
         val player = FakeLivePlayer()
         val memoryStore = InMemoryChannelMemoryStore()
         val vm = createViewModel(player, memoryStore, dispatcher)

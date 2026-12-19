@@ -2,7 +2,6 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.ksp)
 }
 
 // 默认仅注入无害占位地址，禁止在仓库或默认构建中硬编码真实直播源或凭据
@@ -88,15 +87,10 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.media3.ui)
 
-    // 网络与序列化
+    // 网络与序列化（Retrofit / Room 保留在 libs.versions.toml 供 P3/P4 阶段按需启用）
     implementation(libs.okhttp)
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.converter.kotlinx.serialization)
 
     // 存储与图片
-    implementation(libs.room.runtime)
-    implementation(libs.room.ktx)
-    ksp(libs.room.compiler)
     implementation(libs.datastore.preferences)
     implementation(libs.coil)
 

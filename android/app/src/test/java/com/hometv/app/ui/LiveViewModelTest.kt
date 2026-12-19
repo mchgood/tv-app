@@ -141,6 +141,8 @@ class LiveViewModelTest {
     @Test
     fun `全部播放线路失败时展示播放故障浮层，按重试可恢复当前频道播放`() = runTest(testDispatcher) {
         server.enqueue(MockResponse().setResponseCode(200).setBody(twoChannelConfig("cctv1")))
+        // 全线路失败触发 PLAYBACK_ERROR 刷新时服务端无更新
+        server.enqueue(MockResponse().setResponseCode(304))
         val player = FakeLivePlayer()
         val vm = LiveViewModel(
             OnlineConfigRepository(
@@ -226,6 +228,7 @@ class LiveViewModelTest {
                 twoLineConfig(revision = 1, firstFrameMs = 5_000L, stallMs = 8_000L, retryMs = 10_000L),
             ),
         )
+        server.enqueue(MockResponse().setResponseCode(304))
         val player = FakeLivePlayer()
         val store = InMemoryLineHistoryStore(clock = { currentTime })
         val coordinator = DefaultLivePlaybackCoordinator(

@@ -127,6 +127,8 @@ class MainActivityLaunchTest {
     fun `首装配置失败与播放失败分别展示规范中文提示并支持重试`() {
         server.enqueue(MockResponse().setResponseCode(503))
         server.enqueue(MockResponse().setResponseCode(200).setBody(sampleConfig("cctv1")))
+        // 全线路失败自动触发 PLAYBACK_ERROR 刷新时服务端无新配置
+        server.enqueue(MockResponse().setResponseCode(304))
         val fakePlayer = FakeLivePlayer()
         installTestContainer(fakePlayer)
 
@@ -183,6 +185,7 @@ class MainActivityLaunchTest {
         )
 
         server.enqueue(MockResponse().setResponseCode(200).setBody(sampleConfig("cctv1")))
+        server.enqueue(MockResponse().setResponseCode(304))
         val fakePlayer = FakeLivePlayer()
         installTestContainer(fakePlayer)
 
@@ -290,6 +293,26 @@ class MainActivityLaunchTest {
             bgScope.cancel()
             cacheDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `外部 Intent 传入 EXTRA_CONFIG_URL 仅在 Debug 构建生效，Release 构建严格忽略`() {
+        val intent = Intent().apply {
+            putExtra(MainActivity.EXTRA_CONFIG_URL, "https://demo.invalid/override.json")
+        }
+
+        assertEquals(
+            "https://demo.invalid/override.json",
+            MainActivity.extractDebugConfigUrlOverride(intent, isDebugBuild = true),
+        )
+        assertEquals(
+            null,
+            MainActivity.extractDebugConfigUrlOverride(intent, isDebugBuild = false),
+        )
+        assertEquals(
+            null,
+            MainActivity.extractDebugConfigUrlOverride(Intent(), isDebugBuild = true),
+        )
     }
 
     private fun installTestContainer(fakePlayer: FakeLivePlayer) {

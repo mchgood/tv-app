@@ -63,6 +63,12 @@ interface LivePlaybackCoordinator {
 
     fun updateChannelDefinition(channel: Channel)
 
+    /**
+     * 仅在生命周期暂停态（PausedForLifecycle）同步替换待唤醒的目标频道（例如暂停前频道已被新配置删除，改回退至默认频道）。
+     * 绝不在休眠/后台期间提前起播。
+     */
+    fun updatePausedChannel(channel: Channel)
+
     fun onHostStop()
 
     fun onHostStart()
@@ -124,7 +130,7 @@ class DefaultLivePlaybackCoordinator(
 
     init {
         observerJob = scope.launch {
-            player.events.collect { event ->
+            player.eventStream.collect { event ->
                 handlePlayerEvent(event)
             }
         }
@@ -180,7 +186,16 @@ class DefaultLivePlaybackCoordinator(
         val existing = currentChannel ?: return
         if (existing.id == channel.id) {
             currentChannel = channel
+            if (pausedByLifecycle) {
+                _playbackState.value = LivePlaybackState.PausedForLifecycle(channel)
+            }
         }
+    }
+
+    override fun updatePausedChannel(channel: Channel) {
+        if (!pausedByLifecycle) return
+        currentChannel = channel
+        _playbackState.value = LivePlaybackState.PausedForLifecycle(channel)
     }
 
     override fun onHostStop() {
@@ -391,14 +406,8 @@ class DefaultLivePlaybackCoordinator(
         val token = activeSessionToken
 
         when (event) {
-            is PlayerEvent.FirstFrameRendered,
-            is PlayerEvent.Playing -> {
-                val requestId = when (event) {
-                    is PlayerEvent.FirstFrameRendered -> event.requestId
-                    is PlayerEvent.Playing -> event.requestId
-                    else -> return
-                }
-                if (requestId != activeRequestId) return
+            is PlayerEvent.FirstFrameRendered -> {
+                if (event.requestId != activeRequestId) return
                 hasRenderedFirstFrame = true
                 inPlaceRecoveryAttemptedForCurrentLine = false
                 cancelFirstFrameTimer()
@@ -407,6 +416,16 @@ class DefaultLivePlaybackCoordinator(
                 scope.launch {
                     lineHistoryStore.recordSuccess(channel.id, activeLine.id)
                 }
+            }
+
+            is PlayerEvent.Playing -> {
+                if (event.requestId != activeRequestId) return
+                // 仅在真正收到首帧出画（FirstFrameRendered）后才视为稳定播放；
+                // 未出首帧前收到 Playing 不得取消首帧超时保护，防止仅出声或解码卡死黑屏时 5 秒超时失效。
+                if (!hasRenderedFirstFrame) return
+                inPlaceRecoveryAttemptedForCurrentLine = false
+                cancelStallTimer()
+                _playbackState.value = LivePlaybackState.Playing(channel, activeLine.id)
             }
 
             is PlayerEvent.Buffering -> {

@@ -9,8 +9,11 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
@@ -25,16 +28,23 @@ class ExoLivePlayer(
     private val appContext = context.applicationContext
     private val _events = MutableStateFlow<PlayerEvent>(PlayerEvent.Idle)
     override val events: StateFlow<PlayerEvent> = _events.asStateFlow()
+    private val _eventStream = MutableSharedFlow<PlayerEvent>(extraBufferCapacity = 64)
+    override val eventStream: Flow<PlayerEvent> = _eventStream.asSharedFlow()
 
     private var activeRequestId: Long = 0L
     private var attachedPlayerView: PlayerView? = null
     private var exoPlayer: ExoPlayer? = null
 
+    private fun emitEvent(event: PlayerEvent) {
+        _events.value = event
+        _eventStream.tryEmit(event)
+    }
+
     private val listener = object : Player.Listener {
         override fun onRenderedFirstFrame() {
             val id = activeRequestId
             if (id > 0L) {
-                _events.value = PlayerEvent.FirstFrameRendered(id)
+                emitEvent(PlayerEvent.FirstFrameRendered(id))
             }
         }
 
@@ -42,17 +52,19 @@ class ExoLivePlayer(
             val id = activeRequestId
             if (id <= 0L) return
             when (playbackState) {
-                Player.STATE_BUFFERING -> _events.value = PlayerEvent.Buffering(id)
+                Player.STATE_BUFFERING -> emitEvent(PlayerEvent.Buffering(id))
                 Player.STATE_READY -> {
                     if (exoPlayer?.playWhenReady == true) {
-                        _events.value = PlayerEvent.Playing(id)
+                        emitEvent(PlayerEvent.Playing(id))
                     }
                 }
                 Player.STATE_ENDED -> {
-                    _events.value = PlayerEvent.Error(
-                        requestId = id,
-                        errorType = PlayerErrorType.SOURCE,
-                        safeCode = "STREAM_ENDED",
+                    emitEvent(
+                        PlayerEvent.Error(
+                            requestId = id,
+                            errorType = PlayerErrorType.SOURCE,
+                            safeCode = "STREAM_ENDED",
+                        ),
                     )
                 }
                 Player.STATE_IDLE -> Unit
@@ -62,17 +74,19 @@ class ExoLivePlayer(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val id = activeRequestId
             if (isPlaying && id > 0L) {
-                _events.value = PlayerEvent.Playing(id)
+                emitEvent(PlayerEvent.Playing(id))
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             val id = activeRequestId
             if (id <= 0L) return
-            _events.value = PlayerEvent.Error(
-                requestId = id,
-                errorType = mapErrorType(error.errorCode),
-                safeCode = error.errorCodeName,
+            emitEvent(
+                PlayerEvent.Error(
+                    requestId = id,
+                    errorType = mapErrorType(error.errorCode),
+                    safeCode = error.errorCodeName,
+                ),
             )
         }
     }
@@ -108,7 +122,7 @@ class ExoLivePlayer(
     override fun play(request: PlaybackRequest) {
         val player = ensurePlayer()
         activeRequestId = request.requestId
-        _events.value = PlayerEvent.Loading(request.requestId)
+        emitEvent(PlayerEvent.Loading(request.requestId))
         try {
             val mediaSource = mediaSourceFactoryProvider.createMediaSource(request)
             player.stop()
@@ -123,16 +137,20 @@ class ExoLivePlayer(
                 MediaSourceFailureReason.INVALID_URL,
                 MediaSourceFailureReason.UNSUPPORTED_PROTOCOL -> PlayerErrorType.SOURCE
             }
-            _events.value = PlayerEvent.Error(
-                requestId = request.requestId,
-                errorType = mappedType,
-                safeCode = ex.safeCode,
+            emitEvent(
+                PlayerEvent.Error(
+                    requestId = request.requestId,
+                    errorType = mappedType,
+                    safeCode = ex.safeCode,
+                ),
             )
         } catch (_: Throwable) {
-            _events.value = PlayerEvent.Error(
-                requestId = request.requestId,
-                errorType = PlayerErrorType.SOURCE,
-                safeCode = "MEDIA_SOURCE_CREATE_FAILED",
+            emitEvent(
+                PlayerEvent.Error(
+                    requestId = request.requestId,
+                    errorType = PlayerErrorType.SOURCE,
+                    safeCode = "MEDIA_SOURCE_CREATE_FAILED",
+                ),
             )
         }
     }
@@ -144,7 +162,7 @@ class ExoLivePlayer(
             player.stop()
             player.clearMediaItems()
         }
-        _events.value = PlayerEvent.Stopped
+        emitEvent(PlayerEvent.Stopped)
     }
 
     override fun release() {
@@ -155,7 +173,7 @@ class ExoLivePlayer(
             player.release()
         }
         exoPlayer = null
-        _events.value = PlayerEvent.Idle
+        emitEvent(PlayerEvent.Idle)
     }
 
     private fun mapErrorType(errorCode: Int): PlayerErrorType = when (errorCode) {

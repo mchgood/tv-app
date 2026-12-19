@@ -11,6 +11,7 @@ import com.hometv.app.config.RefreshTrigger
 import com.hometv.app.favorites.ChannelFavoritesStore
 import com.hometv.app.favorites.InMemoryChannelFavoritesStore
 import com.hometv.app.model.Channel
+import com.hometv.app.model.PlaybackPolicy
 import com.hometv.app.model.ProgramGuideInfo
 import com.hometv.app.model.RemoteConfig
 import com.hometv.app.playback.LivePlaybackCoordinator
@@ -44,6 +45,7 @@ class LiveViewModel(
     private val toastDurationMs: Long = DEFAULT_TOAST_DURATION_MS,
     infoBarHideDelayMs: Long = ChannelInfoBarTimer.DEFAULT_HIDE_DELAY_MS,
     private val programGuideProvider: ((Channel) -> ProgramGuideInfo?)? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
 
     private val scope: CoroutineScope = externalScope ?: viewModelScope
@@ -71,6 +73,7 @@ class LiveViewModel(
     private var lastAppliedConfig: RemoteConfig? = null
     private var pendingSwitchJob: Job? = null
     private var toastDismissJob: Job? = null
+    private val lastErrorRefreshAtMs = mutableMapOf<String, Long>()
 
     init {
         val baseFlow = combine(
@@ -117,6 +120,14 @@ class LiveViewModel(
             configRepository.configState.collect { configState ->
                 if (configState is ConfigState.Ready) {
                     handleConfigReady(configState.config)
+                }
+            }
+        }
+
+        scope.launch {
+            playbackCoordinator.playbackState.collect { playbackState ->
+                if (playbackState is LivePlaybackState.AllLinesFailed) {
+                    triggerPlaybackErrorConfigRefreshIfAllowed(playbackState.channel.id)
                 }
             }
         }
@@ -307,12 +318,12 @@ class LiveViewModel(
     /**
      * 主菜单 7 项点击分发：
      * - 电视直播：关闭主菜单回到直播；
-     * - 我的收藏 / 设置：优先调用票据 04/09 注入的回调，未接入时友好提示且不中断直播；
+     * - 我的收藏：直接打开本机收藏浮层；
+     * - 设置：优先调用回调打开设置面板，未接入时友好提示且不中断直播；
      * - 电影 / 电视剧 / 搜索 / 观看历史：P2 阶段给出友好中文提示，不中断直播。
      */
     fun onMainMenuItemSelected(
         item: MainMenuItem,
-        onOpenFavorites: (() -> Unit)? = null,
         onOpenSettings: (() -> Unit)? = null,
     ) {
         when (item) {
@@ -323,13 +334,7 @@ class LiveViewModel(
                 showToast(VOD_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
             }
 
-            MainMenuItem.FAVORITES -> {
-                if (onOpenFavorites != null) {
-                    onOpenFavorites()
-                } else {
-                    openFavorites()
-                }
-            }
+            MainMenuItem.FAVORITES -> openFavorites()
 
             MainMenuItem.HISTORY -> {
                 showToast(NO_HISTORY_MESSAGE, autoDismissMs = toastDurationMs)
@@ -353,7 +358,7 @@ class LiveViewModel(
         }
     }
 
-    fun showToast(message: String?, autoDismissMs: Long? = null) {
+    fun showToast(message: String?, autoDismissMs: Long? = DEFAULT_AUTO_DISMISS_TOAST_MS) {
         toastDismissJob?.cancel()
         toastDismissJob = null
         _toastMessage.value = message
@@ -450,8 +455,36 @@ class LiveViewModel(
             }
 
             is LivePlaybackState.PausedForLifecycle -> {
-                // 休眠/后台期间不主动起播，避免后台出声
+                // 休眠/后台期间不主动起播，避免后台出声；但同步暂停态目标频道，使唤醒后使用最新线路或新默认台
+                val updated = newConfig.channels.firstOrNull { it.id == playbackState.channel.id }
+                if (updated != null) {
+                    playbackCoordinator.updateChannelDefinition(updated)
+                    _selectedChannel.value = updated
+                } else {
+                    val fallback = newConfig.findDefaultChannel()
+                    if (fallback != null) {
+                        playbackCoordinator.updatePausedChannel(fallback)
+                        _selectedChannel.value = fallback
+                    }
+                }
             }
+        }
+    }
+
+    /**
+     * 当当前频道所有播放线路均失效时，按同频道每 retryMs 最多一次的节流保护触发远端配置刷新换线。
+     */
+    private fun triggerPlaybackErrorConfigRefreshIfAllowed(channelId: String) {
+        val activeConfig = _uiState.value.config ?: lastAppliedConfig ?: return
+        val throttleMs = activeConfig.playback.retryMs.coerceAtLeast(1L)
+        val now = clockMs()
+        val lastAt = lastErrorRefreshAtMs[channelId]
+        if (lastAt != null && now - lastAt < throttleMs) {
+            return
+        }
+        lastErrorRefreshAtMs[channelId] = now
+        scope.launch {
+            configRepository.refreshNow(RefreshTrigger.PLAYBACK_ERROR)
         }
     }
 
@@ -655,10 +688,14 @@ class LiveViewModel(
          */
         const val DEFAULT_TOAST_DURATION_MS = 1_800L
 
+        /**
+         * 未显式指定时长时的默认轻提示自动消失时长，防止提示常驻屏幕。
+         */
+        const val DEFAULT_AUTO_DISMISS_TOAST_MS = 3_000L
+
         const val CHANNEL_NOT_FOUND_MESSAGE = "没有这个频道"
         const val VOD_COMING_SOON_MESSAGE = "点播功能即将上线"
         const val NO_HISTORY_MESSAGE = "暂无观看历史"
-        const val FAVORITES_COMING_SOON_MESSAGE = "收藏功能即将上线"
         const val SETTINGS_COMING_SOON_MESSAGE = "设置功能即将上线"
         const val NO_PROGRAM_GUIDE_MESSAGE = "暂无节目单"
 

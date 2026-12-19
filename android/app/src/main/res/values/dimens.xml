@@ -31,7 +31,7 @@
     <dimen name="side_item_min_height">46dp</dimen>
     <dimen name="side_item_gap">8dp</dimen>
     <dimen name="brand_icon_size">28dp</dimen>
-    <dimen name="toast_bottom_margin">72dp</dimen>
+    <dimen name="toast_top_margin">36dp</dimen>
     <dimen name="digit_overlay_margin_top">32dp</dimen>
     <dimen name="digit_overlay_margin_end">40dp</dimen>
 

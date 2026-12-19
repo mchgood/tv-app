@@ -1,8 +1,11 @@
 package com.hometv.app.player
 
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
@@ -12,6 +15,8 @@ class FakeLivePlayer : LivePlayer {
 
     private val _events = MutableStateFlow<PlayerEvent>(PlayerEvent.Idle)
     override val events: StateFlow<PlayerEvent> = _events.asStateFlow()
+    private val _eventStream = MutableSharedFlow<PlayerEvent>(extraBufferCapacity = 64)
+    override val eventStream: Flow<PlayerEvent> = _eventStream.asSharedFlow()
 
     val playedRequests = mutableListOf<PlaybackRequest>()
     var stopCount: Int = 0
@@ -31,31 +36,32 @@ class FakeLivePlayer : LivePlayer {
 
     override fun play(request: PlaybackRequest) {
         playedRequests += request
-        _events.value = PlayerEvent.Loading(request.requestId)
+        emit(PlayerEvent.Loading(request.requestId))
     }
 
     override fun stop() {
         stopCount++
-        _events.value = PlayerEvent.Stopped
+        emit(PlayerEvent.Stopped)
     }
 
     override fun release() {
         releaseCount++
-        _events.value = PlayerEvent.Idle
+        emit(PlayerEvent.Idle)
     }
 
     fun emit(event: PlayerEvent) {
         _events.value = event
+        _eventStream.tryEmit(event)
     }
 
     fun emitPlayingForLatest() {
         val latest = playedRequests.lastOrNull() ?: return
-        _events.value = PlayerEvent.FirstFrameRendered(latest.requestId)
-        _events.value = PlayerEvent.Playing(latest.requestId)
+        emit(PlayerEvent.FirstFrameRendered(latest.requestId))
+        emit(PlayerEvent.Playing(latest.requestId))
     }
 
     fun emitErrorForLatest(errorType: PlayerErrorType = PlayerErrorType.NETWORK, safeCode: String = "TEST_ERR") {
         val latest = playedRequests.lastOrNull() ?: return
-        _events.value = PlayerEvent.Error(latest.requestId, errorType, safeCode)
+        emit(PlayerEvent.Error(latest.requestId, errorType, safeCode))
     }
 }

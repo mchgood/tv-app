@@ -1,7 +1,9 @@
 package com.hometv.app.ui
 
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import com.hometv.app.AppContainer
@@ -71,9 +73,16 @@ class MainActivityInfoBarTest {
         val clockView = activity.findViewById<TextView>(R.id.infoBarCurrentTime)
 
         assertEquals(View.VISIBLE, infoBarContainer.visibility)
-        assertEquals("001", numberView.text.toString())
+        assertEquals("01", numberView.text.toString())
         assertEquals("自然", nameView.text.toString())
         assertTrue("当前时间应为 HH:mm 格式", Regex("^\\d{2}:\\d{2}$").matches(clockView.text.toString()))
+
+        // 校验 toastView 位于顶部居中（36dp marginTop），避免与底部换台信息栏和右上角数字输入区叠压
+        val toastParams = activity.findViewById<View>(R.id.toastView).layoutParams as FrameLayout.LayoutParams
+        val digitParams = activity.findViewById<View>(R.id.digitInputView).layoutParams as FrameLayout.LayoutParams
+        assertEquals(Gravity.TOP or Gravity.CENTER_HORIZONTAL, toastParams.gravity)
+        assertEquals(activity.resources.getDimensionPixelSize(R.dimen.toast_top_margin), toastParams.topMargin)
+        assertEquals(Gravity.TOP or Gravity.END, digitParams.gravity)
 
         // 满 3000ms 自动隐藏
         shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(ChannelInfoBarTimer.DEFAULT_HIDE_DELAY_MS))
@@ -83,7 +92,7 @@ class MainActivityInfoBarTest {
         assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)))
         shadowOf(activity.mainLooper).idle()
         assertEquals(View.VISIBLE, infoBarContainer.visibility)
-        assertEquals("002", numberView.text.toString())
+        assertEquals("02", numberView.text.toString())
         assertEquals("CCTV-1 综合", nameView.text.toString())
 
         shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(1_500))
@@ -92,7 +101,7 @@ class MainActivityInfoBarTest {
         assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)))
         shadowOf(activity.mainLooper).idle()
         assertEquals(View.VISIBLE, infoBarContainer.visibility)
-        assertEquals("015", numberView.text.toString())
+        assertEquals("15", numberView.text.toString())
         assertEquals("CCTV-5 体育", nameView.text.toString())
 
         // 末次换台后 2900ms 仍可见，满 3000ms 自动隐藏
@@ -109,6 +118,7 @@ class MainActivityInfoBarTest {
     @Test
     fun `信息栏可见时按返回键立即隐藏且不退出应用，进入故障浮层时不与故障弹窗重叠`() {
         server.enqueue(MockResponse().setResponseCode(200).setBody(threeChannelConfig("nature")))
+        server.enqueue(MockResponse().setResponseCode(304))
         val fakePlayer = FakeLivePlayer()
         installTestContainer(fakePlayer)
 

@@ -1,11 +1,14 @@
 package com.hometv.app.config
 
+import com.hometv.app.model.PlaybackPolicy
 import com.hometv.app.model.RemoteConfig
+import com.hometv.app.source.CompositeLiveSourceParser
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -44,21 +47,27 @@ interface RemoteConfigFetcher {
 }
 
 /**
- * 基于 OkHttp + kotlinx.serialization 的公开静态 JSON 配置拉取实现。
- * 管理 API 未启动时仅依赖公开静态配置即可独立运行。
+ * 基于 OkHttp + kotlinx.serialization + [CompositeLiveSourceParser] 的远端配置拉取实现。
+ * - 若远端返回含 `schemaVersion` 的标准 HomeTV JSON，则严格按协议模型反序列化与校验；
+ * - 否则自动兼容 M3U / M3U8、TVBox TXT 与简易电视 JSON 频道列表，并统一校验与解析相对路径；
+ * - 管理 API 未启动时仅依赖公开静态地址即可独立运行。
  */
 class OkHttpRemoteConfigFetcher(
     private val httpClient: OkHttpClient,
     private val json: Json = DefaultConfigJson,
     private val validator: RemoteConfigValidator = RemoteConfigValidator(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val sourceParser: CompositeLiveSourceParser = CompositeLiveSourceParser(),
 ) : RemoteConfigFetcher {
 
     override suspend fun fetch(url: String, etag: String?): FetchResult = withContext(ioDispatcher) {
         val requestBuilder = Request.Builder()
             .url(url)
             .get()
-            .header("Accept", "application/json")
+            .header(
+                "Accept",
+                "application/json, application/vnd.apple.mpegurl, audio/x-mpegurl, text/plain;q=0.9, */*;q=0.8",
+            )
         if (!etag.isNullOrBlank()) {
             requestBuilder.header("If-None-Match", etag)
         }
@@ -87,7 +96,7 @@ class OkHttpRemoteConfigFetcher(
                     safeCode = "HTTP_${resp.code}",
                 )
             }
-            val rawJson = try {
+            val rawBody = try {
                 resp.body?.string().orEmpty()
             } catch (_: IOException) {
                 return@withContext FetchResult.Failure(
@@ -95,27 +104,19 @@ class OkHttpRemoteConfigFetcher(
                     safeCode = "BODY_READ_ERROR",
                 )
             }
-            if (rawJson.isBlank()) {
+            if (rawBody.isBlank()) {
                 return@withContext FetchResult.Failure(
                     reason = ConfigFailureReason.INVALID_JSON,
                     safeCode = "EMPTY_BODY",
                 )
             }
-            val parsed = try {
-                json.decodeFromString(RemoteConfig.serializer(), rawJson)
-            } catch (_: SerializationException) {
-                return@withContext FetchResult.Failure(
-                    reason = ConfigFailureReason.INVALID_JSON,
-                    safeCode = "JSON_PARSE_ERROR",
-                )
-            } catch (_: IllegalArgumentException) {
-                return@withContext FetchResult.Failure(
-                    reason = ConfigFailureReason.INVALID_JSON,
-                    safeCode = "JSON_DECODE_ERROR",
-                )
+
+            val parsedConfig = when (val decodeResult = parseConfigOrLiveSource(rawBody, url)) {
+                is DecodeResult.Valid -> decodeResult.config
+                is DecodeResult.Invalid -> return@withContext decodeResult.failure
             }
 
-            when (val validation = validator.validate(parsed)) {
+            when (val validation = validator.validate(parsedConfig)) {
                 is ConfigValidationResult.Invalid -> {
                     return@withContext FetchResult.Failure(
                         reason = ConfigFailureReason.INVALID_CONFIG,
@@ -127,16 +128,79 @@ class OkHttpRemoteConfigFetcher(
                 ConfigValidationResult.Valid -> Unit
             }
 
-            val resolved = parsed.resolveRelativeResources(url)
+            val resolved = parsedConfig.resolveRelativeAssets(url)
             FetchResult.Success(
                 config = resolved,
-                rawJson = rawJson,
+                rawJson = rawBody,
                 etag = resp.header("ETag"),
             )
         }
     }
 
+    private sealed interface DecodeResult {
+        data class Valid(val config: RemoteConfig) : DecodeResult
+        data class Invalid(val failure: FetchResult.Failure) : DecodeResult
+    }
+
+    private fun parseConfigOrLiveSource(rawBody: String, baseUrl: String): DecodeResult {
+        val cleaned = rawBody.removePrefix("\uFEFF").trim()
+        if (isStandardHomeTvConfigJson(cleaned)) {
+            val parsed = try {
+                json.decodeFromString(RemoteConfig.serializer(), cleaned)
+            } catch (_: SerializationException) {
+                return DecodeResult.Invalid(
+                    FetchResult.Failure(
+                        reason = ConfigFailureReason.INVALID_JSON,
+                        safeCode = "JSON_PARSE_ERROR",
+                    ),
+                )
+            } catch (_: IllegalArgumentException) {
+                return DecodeResult.Invalid(
+                    FetchResult.Failure(
+                        reason = ConfigFailureReason.INVALID_JSON,
+                        safeCode = "JSON_DECODE_ERROR",
+                    ),
+                )
+            }
+            return DecodeResult.Valid(parsed)
+        }
+
+        val parseResult = sourceParser.parse(content = cleaned, baseUrl = baseUrl)
+        if (parseResult.channels.isEmpty()) {
+            val primaryIssue = parseResult.issues.firstOrNull()
+            val safeCode = primaryIssue?.reasonCode ?: "UNSUPPORTED_OR_EMPTY_SOURCE"
+            val failureReason = if (safeCode == "INVALID_JSON") {
+                ConfigFailureReason.INVALID_JSON
+            } else {
+                ConfigFailureReason.INVALID_CONFIG
+            }
+            return DecodeResult.Invalid(
+                FetchResult.Failure(
+                    reason = failureReason,
+                    safeCode = safeCode,
+                    safeMessage = primaryIssue?.message,
+                ),
+            )
+        }
+
+        val assembled = RemoteConfig(
+            schemaVersion = RemoteConfig.SUPPORTED_SCHEMA_VERSION,
+            defaultChannelId = parseResult.channels.first().id,
+            channels = parseResult.channels,
+            playback = PlaybackPolicy(),
+        )
+        return DecodeResult.Valid(assembled)
+    }
+
+    private fun isStandardHomeTvConfigJson(cleaned: String): Boolean {
+        if (!cleaned.startsWith("{")) return false
+        val root = runCatching { json.parseToJsonElement(cleaned) }.getOrNull() ?: return false
+        return root is JsonObject && root.containsKey(SCHEMA_VERSION_KEY)
+    }
+
     companion object {
+        private const val SCHEMA_VERSION_KEY = "schemaVersion"
+
         val DefaultConfigJson: Json = Json {
             ignoreUnknownKeys = true
             coerceInputValues = true
