@@ -1,5 +1,7 @@
 package com.hometv.app.update
 
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
@@ -48,5 +50,26 @@ class UpdateTest {
         status = 200
         assertNull(UpdateService("http://example.org/config.json", client).latest())
         assertEquals(release, service.latest())
+    }
+
+    @Test fun cancelledDownloadDoesNotWritePackage() = kotlinx.coroutines.runBlocking {
+        val file = java.io.File.createTempFile("test", ".apk")
+        try {
+            val task = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                val current = coroutineContext.job
+                val client = okhttp3.OkHttpClient.Builder().addInterceptor {
+                    assertEquals("/v1/updates/2.apk", it.request().url.encodedPath)
+                    current.cancel()
+                    okhttp3.Response.Builder().request(it.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200).message("测试").body("abc".toResponseBody()).build()
+                }.build()
+                UpdateService("https://example.org/config.json", client).download(release, file)
+            }
+            task.join()
+            assertTrue(task.isCancelled)
+            assertEquals(0L, file.length())
+        } finally {
+            file.delete()
+        }
     }
 }

@@ -1,5 +1,7 @@
 package com.hometv.app.update
 
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -30,7 +32,7 @@ class UpdateService(configUrl: String, client: OkHttpClient) {
         null
     }
 
-    fun download(release: Release, file: File) {
+    suspend fun download(release: Release, file: File) {
         fetch("${release.versionCode}.apk", 180).use {
             require(it.code == 200)
             val input = requireNotNull(it.body).byteStream()
@@ -38,7 +40,9 @@ class UpdateService(configUrl: String, client: OkHttpClient) {
                 val buffer = ByteArray(65536)
                 var count = 0L
                 while (true) {
+                    coroutineContext.ensureActive()
                     val n = input.read(buffer)
+                    coroutineContext.ensureActive()
                     if (n < 0) break
                     count += n
                     require(count <= release.size)

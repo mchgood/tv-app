@@ -15,6 +15,7 @@ import com.hometv.app.ui.OverlayLayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -92,6 +93,10 @@ class UpdateController(
             .setMessage("正在下载并校验安装包…")
             .setCancelable(!required)
             .setOnCancelListener { job?.cancel() }
+            .setNegativeButton(if (required) "退出家视" else "取消") { _, _ ->
+                job?.cancel()
+                if (required) host.finish()
+            }
             .show()
         job = host.lifecycleScope.launch {
             try {
@@ -124,6 +129,7 @@ class UpdateController(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
+                ensureActive()
                 dialog?.dismiss()
                 dialog = AlertDialog.Builder(host)
                     .setMessage("无法下载、验证或打开安装包，请联系维护者。")
