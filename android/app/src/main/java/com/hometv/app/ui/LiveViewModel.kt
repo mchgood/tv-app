@@ -619,10 +619,22 @@ class LiveViewModel(
         val config = _uiState.value.config ?: return
         digitInputBuffer.clear()
         val baseChannelId = _selectedChannel.value?.id ?: _uiState.value.currentChannel?.id
+        val favoriteIds = _favoriteChannelIds.value
+        val favoritesOnly = config.features.favoritesOnly
         val target = if (next) {
-            channelNavigator.next(config.channels, baseChannelId)
+            channelNavigator.nextInEffectiveRange(
+                allowedChannels = config.channels,
+                favoriteChannelIds = favoriteIds,
+                favoritesOnly = favoritesOnly,
+                currentChannelId = baseChannelId,
+            )
         } else {
-            channelNavigator.previous(config.channels, baseChannelId)
+            channelNavigator.previousInEffectiveRange(
+                allowedChannels = config.channels,
+                favoriteChannelIds = favoriteIds,
+                favoritesOnly = favoritesOnly,
+                currentChannelId = baseChannelId,
+            )
         } ?: return
 
         _selectedChannel.value = target
@@ -645,7 +657,10 @@ class LiveViewModel(
         val config = _uiState.value.config ?: return
         val matched = channelNavigator.findByDigitInput(config.channels, rawDigits)
         if (matched == null) {
-            showToast(CHANNEL_NOT_FOUND_MESSAGE, autoDismissMs = toastDurationMs)
+            showToast(
+                ElderModePolicy.channelNotFoundMessage(config.features.elder),
+                autoDismissMs = toastDurationMs,
+            )
             return
         }
         playChannel(matched)
@@ -716,6 +731,14 @@ class LiveViewModel(
             }
         }
 
+        val elderMode = config?.features?.elder == true
+        val favoritesOnly = config?.features?.favoritesOnly == true
+        val effectiveSwitchableChannels = ElderModePolicy.resolveSwitchableChannels(
+            allowedChannels = config?.channels.orEmpty(),
+            favoriteChannelIds = favoriteChannelIds,
+            favoritesOnly = favoritesOnly,
+        )
+
         val errorOverlay: ErrorOverlayState? = when {
             configState is ConfigState.FirstInstallFailed -> ErrorOverlayState.FirstInstallConfigFailed(
                 safeCode = configState.safeCode,
@@ -725,7 +748,11 @@ class LiveViewModel(
             playbackState is LivePlaybackState.AllLinesFailed && !isPendingSwitch ->
                 ErrorOverlayState.ChannelPlaybackFailed(
                     channel = playbackState.channel,
-                    message = playbackState.message,
+                    message = if (elderMode) {
+                        ElderModePolicy.playbackErrorCopy(elderMode = true).message
+                    } else {
+                        playbackState.message
+                    },
                 )
 
             else -> null
@@ -755,6 +782,9 @@ class LiveViewModel(
             favoriteChannelIds = favoriteChannelIds,
             infoBarVisible = effectiveInfoBarVisible,
             currentProgramGuide = programGuide,
+            elderMode = elderMode,
+            favoritesOnly = favoritesOnly,
+            effectiveSwitchableChannels = effectiveSwitchableChannels,
         )
     }
 

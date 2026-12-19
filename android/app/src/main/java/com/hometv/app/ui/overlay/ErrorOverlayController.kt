@@ -1,5 +1,7 @@
 package com.hometv.app.ui.overlay
 
+import com.hometv.app.ui.ElderModePolicy
+
 import android.view.View
 import android.widget.Button
 import android.widget.TextView
@@ -27,12 +29,26 @@ class ErrorOverlayController(
         }
     }
 
+    private val textSizes = ElderTextSizes(loadingMessageView, errorBinding.errorTitle,
+        errorBinding.errorMessage, retryButton)
+
     fun render(state: LiveUiState) {
+        textSizes.applyMode(state.elderMode)
         val error = state.errorOverlay
         if (error != null) {
             loadingOverlay.visibility = View.GONE
             errorBinding.errorOverlayRoot.visibility = View.VISIBLE
-            bindErrorText(error)
+            if (state.elderMode) {
+                val prompt = when (error) {
+                    is ErrorOverlayState.FirstInstallConfigFailed -> ElderModePolicy.firstInstallErrorCopy(true)
+                    is ErrorOverlayState.ChannelPlaybackFailed -> ElderModePolicy.playbackErrorCopy(true)
+                }
+                errorBinding.errorTitle.text = prompt.title
+                errorBinding.errorMessage.text = prompt.message
+                retryButton.text = prompt.retryLabel
+            } else {
+                bindErrorText(error)
+            }
             if (!lastErrorVisible) {
                 retryButton.requestFocus()
             }
@@ -46,16 +62,17 @@ class ErrorOverlayController(
         val context = loadingOverlay.context
         when {
             state.isLoadingConfig -> {
-                loadingMessageView.text = context.getString(R.string.loading_config)
+                loadingMessageView.text = if (state.elderMode) ElderModePolicy.loadingConfigMessage(true) else context.getString(R.string.loading_config)
                 loadingOverlay.visibility = View.VISIBLE
             }
 
             state.isBufferingPlayback -> {
                 val channelName = state.currentChannel?.name
                 loadingMessageView.text = if (!channelName.isNullOrBlank()) {
-                    context.getString(R.string.loading_channel, channelName)
+                    if (state.elderMode) ElderModePolicy.loadingChannelMessage(channelName, true)
+                    else context.getString(R.string.loading_channel, channelName)
                 } else {
-                    context.getString(R.string.loading_config)
+                    if (state.elderMode) ElderModePolicy.loadingConfigMessage(true) else context.getString(R.string.loading_config)
                 }
                 loadingOverlay.visibility = View.VISIBLE
             }

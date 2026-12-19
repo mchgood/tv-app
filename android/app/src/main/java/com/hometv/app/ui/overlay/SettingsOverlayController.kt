@@ -1,5 +1,7 @@
 package com.hometv.app.ui.overlay
 
+import com.hometv.app.ui.ElderModePolicy
+
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -21,6 +23,25 @@ class SettingsOverlayController(
         OverlaySettingsBinding.inflate(LayoutInflater.from(container.context), container, true)
 
     private var lastVisible: Boolean = false
+    private val textSizes = with(binding) {
+        ElderTextSizes(settingsTitle, settingsBackHint, settingsAutoStartLabel,
+            settingsAutoStartValue, settingsAutoStartHint, settingsBackButton)
+    }
+
+    private fun renderMode(elder: Boolean) = with(binding) {
+        if (!textSizes.applyMode(elder)) return@with
+        val hide = ElderModePolicy.shouldHideAdvancedSettings(elder)
+        val moveFocus = hide && (settingsUpdate.hasFocus() || settingsDiagnosticsItem.hasFocus())
+        val advancedVisibility = if (hide) View.GONE else View.VISIBLE
+        settingsUpdate.visibility = advancedVisibility
+        settingsDiagnosticsItem.visibility = advancedVisibility
+        settingsDiagnosticsHint.visibility = advancedVisibility
+        settingsAutoStartItem.nextFocusDownId = if (hide) settingsBackButton.id else settingsUpdate.id
+        settingsBackButton.nextFocusUpId = if (hide) settingsAutoStartItem.id else settingsDiagnosticsItem.id
+        settingsAutoStartHint.text = ElderModePolicy.settingsAutoStartHint(elder)
+        settingsBackHint.text = ElderModePolicy.settingsBackHint(elder)
+        if (moveFocus) settingsAutoStartItem.requestFocus()
+    }
 
     init {
         binding.settingsAutoStartItem.setOnClickListener {
@@ -38,7 +59,9 @@ class SettingsOverlayController(
         visible: Boolean,
         autoStartEnabled: Boolean,
         diagnosticsEnabled: Boolean = false,
+        elderMode: Boolean = false,
     ) {
+        renderMode(elderMode)
         val context = binding.settingsOverlayRoot.context
         binding.settingsAutoStartValue.text = if (autoStartEnabled) {
             context.getString(R.string.settings_state_enabled)

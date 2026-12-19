@@ -1,6 +1,7 @@
 package com.hometv.app.ui.overlay
 
 import android.content.res.ColorStateList
+import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -10,6 +11,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.hometv.app.R
+import com.hometv.app.ui.ElderModePolicy
 
 /**
  * 频道行共用 RecyclerView Adapter：
@@ -21,9 +23,16 @@ internal class ChannelRowAdapter(
 ) : RecyclerView.Adapter<ChannelRowAdapter.ViewHolder>() {
 
     private var items: List<ChannelRowItem> = emptyList()
+    private var elderMode: Boolean = false
 
     fun submit(newItems: List<ChannelRowItem>) {
         items = newItems
+        notifyDataSetChanged()
+    }
+
+    fun setElderMode(enabled: Boolean) {
+        if (elderMode == enabled) return
+        elderMode = enabled
         notifyDataSetChanged()
     }
 
@@ -36,6 +45,23 @@ internal class ChannelRowAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val item = items[position]
         val context = holder.itemView.context
+        val res = context.resources
+        holder.itemView.minimumHeight = res.getDimensionPixelSize(
+            if (elderMode) R.dimen.side_item_min_height_elder else R.dimen.side_item_min_height,
+        )
+        holder.numberView.setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            ElderModePolicy.scaledSizePx(res.getDimension(R.dimen.text_secondary), elderMode),
+        )
+        holder.nameView.setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            ElderModePolicy.scaledSizePx(res.getDimension(R.dimen.text_body), elderMode),
+        )
+        holder.favoriteBadge.setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            ElderModePolicy.scaledSizePx(res.getDimension(R.dimen.text_body), elderMode),
+        )
+
         holder.numberView.text = item.formattedNumber
         holder.nameView.text = item.channel.name
         holder.itemView.isSelected = item.isFocused

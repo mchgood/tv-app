@@ -1,5 +1,6 @@
 package com.hometv.app.ui.overlay
 
+import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -12,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.hometv.app.R
 import com.hometv.app.databinding.OverlayChannelListBinding
 import com.hometv.app.model.Channel
+import com.hometv.app.ui.ElderModePolicy
 import com.hometv.app.ui.LiveUiState
 import com.hometv.app.ui.OverlayLayer
 import com.hometv.app.ui.input.CenterKeyLongPressDetector
@@ -38,13 +40,31 @@ class ChannelListOverlayController(
     private val channelAdapter: ChannelRowAdapter
     private val centerKeyDetector = CenterKeyLongPressDetector(scope = scope)
 
+    private val baseTitleTextPx: Float
+    private val baseFooterTextPx: Float
+    private val baseEmptyTextPx: Float
+    private val basePanelWidthPx: Int
+    private val elderPanelWidthPx: Int
+    private val baseCategoryWidthPx: Int
+    private val elderCategoryWidthPx: Int
+
     private var visible: Boolean = false
+    private var elderModeApplied: Boolean? = null
 
     init {
         val inflater = LayoutInflater.from(container.context)
         binding = OverlayChannelListBinding.inflate(inflater, container, true)
         binding.channelListOverlayRoot.setOnClickListener { onDismiss() }
         binding.channelListPanel.setOnClickListener { /* 点击面板内部不透传关闭 */ }
+
+        val res = container.resources
+        baseTitleTextPx = res.getDimension(R.dimen.text_panel_title)
+        baseFooterTextPx = res.getDimension(R.dimen.text_hint)
+        baseEmptyTextPx = res.getDimension(R.dimen.text_body)
+        basePanelWidthPx = res.getDimensionPixelSize(R.dimen.channel_list_width)
+        elderPanelWidthPx = res.getDimensionPixelSize(R.dimen.channel_list_width_elder)
+        baseCategoryWidthPx = res.getDimensionPixelSize(R.dimen.channel_category_width)
+        elderCategoryWidthPx = res.getDimensionPixelSize(R.dimen.channel_category_width_elder)
 
         categoryAdapter = CategoryAdapter(
             onCategoryClick = { position ->
@@ -76,16 +96,34 @@ class ChannelListOverlayController(
         val channels = state.config?.channels.orEmpty()
         val playingId = state.currentChannel?.id
         val favoriteIds = state.favoriteChannelIds
+        val elderMode = state.elderMode
+        val favoritesOnlyActive = ElderModePolicy.isFavoritesOnlyActive(
+            allowedChannels = channels,
+            favoriteChannelIds = favoriteIds,
+            favoritesOnly = state.favoritesOnly,
+        )
+
+        applyElderStyleIfNeeded(elderMode)
+        binding.channelListFooterHint.text = ElderModePolicy.channelListFooterHint(
+            elderMode = elderMode,
+            favoritesOnlyActive = favoritesOnlyActive,
+        )
 
         if (shouldShow) {
             if (!visible) {
                 visible = true
                 container.visibility = View.VISIBLE
+                val initialCategoryId = ElderModePolicy.resolveInitialChannelListCategory(
+                    allowedChannels = channels,
+                    favoriteChannelIds = favoriteIds,
+                    favoritesOnly = state.favoritesOnly,
+                )
                 applyState(
                     model.open(
                         channels = channels,
                         playingChannelId = playingId,
                         favoriteChannelIds = favoriteIds,
+                        initialCategoryId = initialCategoryId,
                     ),
                 )
             } else {
@@ -102,6 +140,41 @@ class ChannelListOverlayController(
             centerKeyDetector.cancel()
             container.visibility = View.GONE
         }
+    }
+
+    private fun applyElderStyleIfNeeded(elderMode: Boolean) {
+        if (elderModeApplied == elderMode) return
+        elderModeApplied = elderMode
+
+        binding.channelListTitle.setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            ElderModePolicy.scaledSizePx(baseTitleTextPx, elderMode),
+        )
+        binding.channelListFooterHint.setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            ElderModePolicy.scaledSizePx(baseFooterTextPx, elderMode),
+        )
+        binding.channelEmptyView.setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            ElderModePolicy.scaledSizePx(baseEmptyTextPx, elderMode),
+        )
+
+        val panelWidth = if (elderMode) elderPanelWidthPx else basePanelWidthPx
+        binding.channelListPanel.layoutParams?.let { params ->
+            if (params.width != panelWidth) {
+                params.width = panelWidth
+                binding.channelListPanel.layoutParams = params
+            }
+        }
+        val categoryWidth = if (elderMode) elderCategoryWidthPx else baseCategoryWidthPx
+        binding.channelCategoryRecycler.layoutParams?.let { params ->
+            if (params.width != categoryWidth) {
+                params.width = categoryWidth
+                binding.channelCategoryRecycler.layoutParams = params
+            }
+        }
+        categoryAdapter.setElderMode(elderMode)
+        channelAdapter.setElderMode(elderMode)
     }
 
     fun isVisible(): Boolean = visible
@@ -225,9 +298,16 @@ class ChannelListOverlayController(
     ) : RecyclerView.Adapter<CategoryAdapter.ViewHolder>() {
 
         private var items: List<ChannelCategoryItem> = emptyList()
+        private var elderMode: Boolean = false
 
         fun submit(newItems: List<ChannelCategoryItem>) {
             items = newItems
+            notifyDataSetChanged()
+        }
+
+        fun setElderMode(enabled: Boolean) {
+            if (elderMode == enabled) return
+            elderMode = enabled
             notifyDataSetChanged()
         }
 
@@ -240,6 +320,14 @@ class ChannelListOverlayController(
         override fun onBindViewHolder(holder: ViewHolder, position: Int) {
             val item = items[position]
             val context = holder.itemView.context
+            val res = context.resources
+            holder.itemView.minimumHeight = res.getDimensionPixelSize(
+                if (elderMode) R.dimen.side_item_min_height_elder else R.dimen.side_item_min_height,
+            )
+            holder.titleView.setTextSize(
+                TypedValue.COMPLEX_UNIT_PX,
+                ElderModePolicy.scaledSizePx(res.getDimension(R.dimen.text_body), elderMode),
+            )
             holder.titleView.text = item.title
             holder.itemView.isSelected = item.isFocused
             // 滚动列表聚焦不缩放防抖动

@@ -504,6 +504,7 @@ class MainActivity : AppCompatActivity() {
                             visible = state.activeOverlay == OverlayLayer.SETTINGS,
                             autoStartEnabled = latestAutoStartEnabled,
                             diagnosticsEnabled = latestDiagnosticsEnabled,
+                            elderMode = viewModel.uiState.value.elderMode,
                         )
                         updates.render(state.activeOverlay)
                         renderDigitInput(state.digitInput)
@@ -517,6 +518,7 @@ class MainActivity : AppCompatActivity() {
                             visible = viewModel.uiState.value.activeOverlay == OverlayLayer.SETTINGS,
                             autoStartEnabled = enabled,
                             diagnosticsEnabled = latestDiagnosticsEnabled,
+                            elderMode = viewModel.uiState.value.elderMode,
                         )
                     }
                 }
@@ -527,6 +529,7 @@ class MainActivity : AppCompatActivity() {
                             visible = viewModel.uiState.value.activeOverlay == OverlayLayer.SETTINGS,
                             autoStartEnabled = latestAutoStartEnabled,
                             diagnosticsEnabled = enabled,
+                            elderMode = viewModel.uiState.value.elderMode,
                         )
                     }
                 }
@@ -581,6 +584,7 @@ class MainActivity : AppCompatActivity() {
                 visible = viewModel.uiState.value.activeOverlay == OverlayLayer.SETTINGS,
                 autoStartEnabled = result.enabled,
                 diagnosticsEnabled = latestDiagnosticsEnabled,
+                elderMode = viewModel.uiState.value.elderMode,
             )
             if (result.restrictedBySystem) {
                 viewModel.showToast(
@@ -602,6 +606,7 @@ class MainActivity : AppCompatActivity() {
                     visible = viewModel.uiState.value.activeOverlay == OverlayLayer.SETTINGS,
                     autoStartEnabled = latestAutoStartEnabled,
                     diagnosticsEnabled = targetEnabled,
+                    elderMode = viewModel.uiState.value.elderMode,
                 )
             }
         }

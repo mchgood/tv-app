@@ -1,5 +1,7 @@
 package com.hometv.app.ui.overlay
 
+import com.hometv.app.ui.ElderModePolicy
+
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -49,7 +51,19 @@ class ChannelInfoBarController(
     /**
      * 将主界面状态快照映射并渲染至底部换台信息栏。
      */
+    private val textSizes by lazy(LazyThreadSafetyMode.NONE) {
+        with(binding) {
+            ElderTextSizes(infoBarChannelName, infoBarChannelNumber, infoBarCurrentProgram,
+                infoBarNextProgram, infoBarCurrentTime, infoBarHintText)
+        }
+    }
+
     fun render(uiState: LiveUiState) {
+        textSizes.applyMode(uiState.elderMode)
+        val onlyFavorites = uiState.favoritesOnly && uiState.config?.channels.orEmpty().any {
+            it.id in uiState.favoriteChannelIds
+        }
+        binding.infoBarHintText.text = ElderModePolicy.infoBarHint(uiState.elderMode, onlyFavorites)
         val state = ChannelInfoBarState.from(
             channel = uiState.currentChannel,
             visible = uiState.infoBarVisible,

@@ -49,4 +49,7 @@ data class LiveUiState(
     val infoBarVisible: Boolean = false,
     val currentProgramGuide: ProgramGuideInfo? = null,
     val favoriteChannelIds: Set<String> = emptySet(),
+    val elderMode: Boolean = false,
+    val favoritesOnly: Boolean = false,
+    val effectiveSwitchableChannels: List<Channel> = emptyList(),
 )

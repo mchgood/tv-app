@@ -1,13 +1,16 @@
 package com.hometv.app.ui.overlay
 
+import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.FrameLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.hometv.app.R
 import com.hometv.app.databinding.OverlayFavoritesBinding
 import com.hometv.app.model.Channel
+import com.hometv.app.ui.ElderModePolicy
 import com.hometv.app.ui.LiveUiState
 import com.hometv.app.ui.OverlayLayer
 import com.hometv.app.ui.input.CenterKeyLongPressDetector
@@ -33,7 +36,14 @@ class FavoritesOverlayController(
     private val adapter: ChannelRowAdapter
     private val centerKeyDetector = CenterKeyLongPressDetector(scope = scope)
 
+    private val baseTitleTextPx: Float
+    private val baseBodyTextPx: Float
+    private val baseFooterTextPx: Float
+    private val basePanelWidthPx: Int
+    private val elderPanelWidthPx: Int
+
     private var visible: Boolean = false
+    private var elderModeApplied: Boolean? = null
 
     init {
         val inflater = LayoutInflater.from(container.context)
@@ -41,6 +51,13 @@ class FavoritesOverlayController(
         binding.favoritesOverlayRoot.setOnClickListener { onDismiss() }
         binding.favoritesPanel.setOnClickListener { /* 点击面板内部不透传关闭 */ }
         binding.favoritesBrowseAllButton.setOnClickListener { onOpenAllChannels() }
+
+        val res = container.resources
+        baseTitleTextPx = res.getDimension(R.dimen.text_panel_title)
+        baseBodyTextPx = res.getDimension(R.dimen.text_body)
+        baseFooterTextPx = res.getDimension(R.dimen.text_hint)
+        basePanelWidthPx = res.getDimensionPixelSize(R.dimen.favorites_panel_width)
+        elderPanelWidthPx = res.getDimensionPixelSize(R.dimen.favorites_panel_width_elder)
 
         adapter = ChannelRowAdapter(
             onChannelClick = { position ->
@@ -61,6 +78,7 @@ class FavoritesOverlayController(
         val channels = state.config?.channels.orEmpty()
         val playingId = state.currentChannel?.id
         val favoriteIds = state.favoriteChannelIds
+        applyElderStyleIfNeeded(state.elderMode)
 
         if (shouldShow) {
             if (!visible) {
@@ -94,6 +112,33 @@ class FavoritesOverlayController(
     }
 
     fun isVisible(): Boolean = visible
+
+    private fun applyElderStyleIfNeeded(elderMode: Boolean) {
+        if (elderModeApplied == elderMode) return
+        elderModeApplied = elderMode
+
+        binding.favoritesPanelTitle.setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            ElderModePolicy.scaledSizePx(baseTitleTextPx, elderMode),
+        )
+        val bodyPx = ElderModePolicy.scaledSizePx(baseBodyTextPx, elderMode)
+        binding.favoritesEmptyMessage.setTextSize(TypedValue.COMPLEX_UNIT_PX, bodyPx)
+        binding.favoritesBrowseAllButton.setTextSize(TypedValue.COMPLEX_UNIT_PX, bodyPx)
+        binding.favoritesFooterHint.setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            ElderModePolicy.scaledSizePx(baseFooterTextPx, elderMode),
+        )
+        binding.favoritesFooterHint.text = ElderModePolicy.favoritesFooterHint(elderMode)
+
+        val panelWidth = if (elderMode) elderPanelWidthPx else basePanelWidthPx
+        binding.favoritesPanel.layoutParams?.let { params ->
+            if (params.width != panelWidth) {
+                params.width = panelWidth
+                binding.favoritesPanel.layoutParams = params
+            }
+        }
+        adapter.setElderMode(elderMode)
+    }
 
     fun cancelPendingGestures() {
         centerKeyDetector.cancel()

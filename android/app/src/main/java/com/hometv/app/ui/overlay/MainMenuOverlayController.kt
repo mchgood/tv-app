@@ -1,5 +1,6 @@
 package com.hometv.app.ui.overlay
 
+import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
@@ -9,6 +10,7 @@ import android.widget.TextView
 import androidx.annotation.DrawableRes
 import com.hometv.app.R
 import com.hometv.app.databinding.OverlayMainMenuBinding
+import com.hometv.app.ui.ElderModePolicy
 import com.hometv.app.ui.LiveUiState
 import com.hometv.app.ui.OverlayLayer
 import java.text.SimpleDateFormat
@@ -31,9 +33,18 @@ class MainMenuOverlayController(
 ) {
     private val binding: OverlayMainMenuBinding
     private val itemViews: List<View>
+    private val itemLabelViews: List<TextView>
+    private val baseItemTextPx: Float
+    private val baseFooterTextPx: Float
+    private val basePanelWidthPx: Int
+    private val elderPanelWidthPx: Int
+    private val baseItemMinHeightPx: Int
+    private val elderItemMinHeightPx: Int
     private var visibleIndices: List<Int> = MainMenuItem.entries.indices.toList()
     private var focusedIndex: Int = 0
     private var visible: Boolean = false
+    private var elderModeApplied: Boolean? = null
+    private var updateBadgeAvailable: Boolean = false
 
     init {
         val inflater = LayoutInflater.from(container.context)
@@ -41,10 +52,21 @@ class MainMenuOverlayController(
         binding.mainMenuOverlayRoot.setOnClickListener { onDismiss() }
         binding.mainMenuPanel.setOnClickListener { /* 点击面板内部不透传关闭 */ }
 
+        val res = container.resources
+        baseItemTextPx = res.getDimension(R.dimen.text_body)
+        baseFooterTextPx = res.getDimension(R.dimen.text_hint)
+        basePanelWidthPx = res.getDimensionPixelSize(R.dimen.side_panel_width)
+        elderPanelWidthPx = res.getDimensionPixelSize(R.dimen.side_panel_width_elder)
+        baseItemMinHeightPx = res.getDimensionPixelSize(R.dimen.side_item_min_height)
+        elderItemMinHeightPx = res.getDimensionPixelSize(R.dimen.side_item_min_height_elder)
+
+        val labels = mutableListOf<TextView>()
         itemViews = MainMenuItem.entries.mapIndexed { index, item ->
             val row = inflater.inflate(R.layout.item_main_menu, binding.mainMenuItemsContainer, false)
             row.findViewById<ImageView>(R.id.menuItemIcon).setImageResource(iconResFor(item))
-            row.findViewById<TextView>(R.id.menuItemLabel).text = item.title
+            val labelView = row.findViewById<TextView>(R.id.menuItemLabel)
+            labelView.text = item.title
+            labels.add(labelView)
             row.setOnClickListener {
                 updateFocus(index)
                 onItemSelected(item)
@@ -57,19 +79,16 @@ class MainMenuOverlayController(
             binding.mainMenuItemsContainer.addView(row)
             row
         }
+        itemLabelViews = labels
         container.visibility = View.GONE
     }
 
     fun render(state: LiveUiState) {
-        val features = state.config?.features
-        val nextVisibleIndices = MainMenuItem.entries.indices.filter { idx ->
-            when (MainMenuItem.entries[idx]) {
-                MainMenuItem.MOVIES -> features?.movies != false
-                MainMenuItem.SERIES -> features?.series != false
-                MainMenuItem.SEARCH -> features?.search != false
-                else -> true
-            }
-        }
+        val elderMode = state.elderMode
+        applyElderStyleIfNeeded(elderMode)
+
+        val visibleMenuItems = ElderModePolicy.visibleMainMenuItems(state.config?.features)
+        val nextVisibleIndices = visibleMenuItems.map { it.ordinal }
         visibleIndices = nextVisibleIndices.ifEmpty { listOf(0) }
         itemViews.forEachIndexed { idx, view ->
             view.visibility = if (idx in visibleIndices) View.VISIBLE else View.GONE
@@ -80,9 +99,9 @@ class MainMenuOverlayController(
 
         val shouldShow = state.activeOverlay == OverlayLayer.MAIN_MENU
         if (shouldShow) {
-            binding.mainMenuFooterHint.text = container.context.getString(
-                R.string.main_menu_footer_hint,
-                clockFormatter(),
+            binding.mainMenuFooterHint.text = ElderModePolicy.mainMenuFooterHint(
+                elderMode = elderMode,
+                clockText = clockFormatter(),
             )
             if (!visible) {
                 visible = true
@@ -98,9 +117,39 @@ class MainMenuOverlayController(
     }
 
     fun showUpdate(available: Boolean) {
-        val settings = itemViews[MainMenuItem.SETTINGS.ordinal]
-        settings.findViewById<TextView>(R.id.menuItemLabel).text =
-            if (available) "设置 · 有新版" else MainMenuItem.SETTINGS.title
+        updateBadgeAvailable = available
+        updateSettingsBadgeLabel(elderMode = elderModeApplied == true)
+    }
+
+    private fun applyElderStyleIfNeeded(elderMode: Boolean) {
+        if (elderModeApplied == elderMode) return
+        elderModeApplied = elderMode
+
+        val itemTextPx = ElderModePolicy.scaledSizePx(baseItemTextPx, elderMode)
+        val footerTextPx = ElderModePolicy.scaledSizePx(baseFooterTextPx, elderMode)
+        val itemMinHeight = if (elderMode) elderItemMinHeightPx else baseItemMinHeightPx
+        val panelWidth = if (elderMode) elderPanelWidthPx else basePanelWidthPx
+
+        binding.mainMenuPanel.layoutParams?.let { params ->
+            if (params.width != panelWidth) {
+                params.width = panelWidth
+                binding.mainMenuPanel.layoutParams = params
+            }
+        }
+        itemViews.forEach { row ->
+            row.minimumHeight = itemMinHeight
+        }
+        itemLabelViews.forEach { label ->
+            label.setTextSize(TypedValue.COMPLEX_UNIT_PX, itemTextPx)
+        }
+        binding.mainMenuFooterHint.setTextSize(TypedValue.COMPLEX_UNIT_PX, footerTextPx)
+        updateSettingsBadgeLabel(elderMode)
+    }
+
+    private fun updateSettingsBadgeLabel(elderMode: Boolean) {
+        val showBadge = updateBadgeAvailable && !ElderModePolicy.shouldHideAdvancedSettings(elderMode)
+        itemLabelViews[MainMenuItem.SETTINGS.ordinal].text =
+            if (showBadge) "设置 · 有新版" else MainMenuItem.SETTINGS.title
     }
 
     fun isVisible(): Boolean = visible
