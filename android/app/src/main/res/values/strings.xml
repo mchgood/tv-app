@@ -25,4 +25,14 @@
     <string name="toast_channel_not_found">没有这个频道</string>
     <string name="toast_favorited">已收藏</string>
     <string name="toast_unfavorited">已取消收藏</string>
+
+    <!-- 设置面板（票据 09：开机自启与厂商限制提示） -->
+    <string name="settings_title">设置</string>
+    <string name="settings_back_hint">按返回键回到直播</string>
+    <string name="settings_auto_start_title">开机自动启动</string>
+    <string name="settings_state_enabled">已开启</string>
+    <string name="settings_state_disabled">已关闭</string>
+    <string name="settings_auto_start_hint">开机自启受部分电视厂商系统限制，关闭或受限时可从桌面手动打开</string>
+    <string name="settings_auto_start_restricted_toast">当前电视系统限制应用修改自启，仍可从桌面手动打开</string>
+    <string name="settings_action_back_to_live">返回直播</string>
 </resources>

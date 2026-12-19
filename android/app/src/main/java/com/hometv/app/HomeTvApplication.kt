@@ -10,6 +10,8 @@ import com.hometv.app.player.DefaultMediaSourceFactoryProvider
 import com.hometv.app.player.ExoLivePlayer
 import com.hometv.app.player.LivePlayer
 import com.hometv.app.player.MediaSourceFactoryProvider
+import com.hometv.app.power.AutoStartManager
+import com.hometv.app.power.DataStoreAutoStartPreferences
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -22,6 +24,7 @@ class AppContainer(
     val configRepository: ConfigRepository,
     val livePlayerFactory: () -> LivePlayer,
     val mediaSourceFactoryProvider: MediaSourceFactoryProvider? = null,
+    val autoStartManager: AutoStartManager? = null,
 )
 
 class HomeTvApplication : Application() {
@@ -39,12 +42,17 @@ class HomeTvApplication : Application() {
         val fetcher = OkHttpRemoteConfigFetcher(okHttp)
         val configRepository = OnlineConfigRepository(endpointProvider, fetcher)
         val mediaSourceFactoryProvider = DefaultMediaSourceFactoryProvider(this, okHttp)
+        val autoStartManager = AutoStartManager(
+            context = this,
+            preferences = DataStoreAutoStartPreferences.create(this),
+        )
         AppContainer(
             okHttpClient = okHttp,
             configEndpointProvider = endpointProvider,
             configRepository = configRepository,
             livePlayerFactory = { ExoLivePlayer(this, mediaSourceFactoryProvider) },
             mediaSourceFactoryProvider = mediaSourceFactoryProvider,
+            autoStartManager = autoStartManager,
         )
     }
 
