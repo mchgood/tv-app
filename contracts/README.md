@@ -94,3 +94,16 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 频道草稿另支持可选字段 `familyOnly`（布尔，默认 false）、`skipGlobalDisable`（布尔，默认 false）与 `familyOnlyUrls`（属于该频道的线路地址数组），并可通过环境变量 `HEALTH_FAMILY_ONLY_ORIGINS`（逗号分隔）按来源声明家庭专属线路。定时后台检测通过 `HEALTH_CHECK_ENABLED`（默认关闭）与 `HEALTH_CHECK_INTERVAL`（默认 3600 秒）配置，降级阈值通过 `HEALTH_DEGRADE_THRESHOLD`（默认 2）配置。
 
 普通公网线路连续失败达到阈值后自动标记为 `degraded=true`，发布公开配置时将其 `priority` 排在健康线路之后（保留稳定线路编号，不从配置删除）；重新探测成功后自动清除降级标记，再次发布即恢复原有优先级。家庭专属线路即使服务器连续探测不可达，也不会被降级、停用或移出配置，后台标示“服务端不可达（以电视端为准）”。电视端 `GET /config.json` 协议结构不变。
+
+## 管理后台家庭概览（#17）
+
+`GET /v1/admin/overview` 要求维护者登录鉴权（未登录返回 401），实时聚合后台维护所需的全局状态，不含任何观看记录、设备凭据、管理员密码或播放地址敏感参数：
+
+- `generatedAt`（Unix 秒）与 `degradedModules`（单模块读取异常时安全降级为 0/空，并记录降级模块名，不阻断概览返回）。
+- `devices`：`total`（已登记总数）、`enabled`（已启用数）、`disabled`（已禁用数）、`limit`（接入上限，`null` 为不限）、`graceDays`（离线宽限期天数）、`nearLimit`、`atLimit` 与 `capacityStatus`（`unlimited`、`normal`、`near_limit`、`at_limit`）。
+- `sources`：复用服务端播放源健康汇总，含 `probeSource: "server"`、`probeNotice`、`totalChannels`、`totalLines`、`okLines`、`failedLines`、`unknownLines`（未检测线路不计入 `okLines`）、`degradedLines`、`familyOnlyLines`、`lastCheckedAt` 及脱敏后的 `recentFailures`（不含播放 URL 与敏感参数）。
+- `subscriptions`：`configured`（已配置订阅数）、`active`（已启用定期刷新数）、`failed`（最近失败数）及脱敏后的 `failedItems`（`source`、`runs`、`error`）。
+- `catalogs`：`configured`（已配置点播片库数）、`enabled`（已启用数）、`disabled`（已停用数）。
+- `release`：`revision`（当前已发布公开配置版本）、`draftVersion`（当前草稿版本）、`draftChannelCount`、`publishedChannelCount`、`hasUnpublishedChanges`（是否还有未发布修改，含草稿版本变更或降级顺位未重新发布）与 `appUpdate`（已发布 APK 的 `versionCode`、`versionName`、`mode`、`size`，未发布为 `null`）。
+
+电视端公开配置与设备接口协议不变。

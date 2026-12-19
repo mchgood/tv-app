@@ -12,8 +12,9 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, SecretStr
 
-from devices import mount_devices
 from catalog import Catalog, Draft, Release
+from dashboard import register_dashboard
+from devices import mount_devices
 from movies import register_movies
 from updates import register_updates
 
@@ -136,6 +137,13 @@ def create_app(
     protected.include_router(feeds.router)
     protected.include_router(monitor.router)
     mount_devices(app, protected, Path(os.environ["HOMETV_DATA"]))
+    register_dashboard(
+        protected,
+        catalog,
+        feeds,
+        monitor,
+        Path(os.environ["HOMETV_DATA"]),
+    )
     api.include_router(protected)
     app.include_router(api)
     return app

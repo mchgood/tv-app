@@ -63,7 +63,10 @@ async function refresh() {
 }
 </script>
 <template>
-  <details @toggle="($event.target as HTMLDetailsElement).open && run(load)">
+  <details
+    id="section-subscriptions"
+    @toggle="($event.target as HTMLDetailsElement).open && run(load)"
+  >
     <summary>订阅导入与刷新</summary>
     <div class="import">
       <p>

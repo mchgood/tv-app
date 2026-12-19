@@ -73,7 +73,7 @@ function check(row: Source) {
 }
 </script>
 <template>
-  <section>
+  <section id="section-catalogs">
     <header>
       <h2>电影片库</h2>
       <el-button

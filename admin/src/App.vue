@@ -4,6 +4,7 @@ import MovieCatalogs from "./MovieCatalogs.vue";
 import UpdatePublisher from "./UpdatePublisher.vue";
 import Subscriptions from "./Subscriptions.vue";
 import HealthPanel from "./HealthPanel.vue";
+import OverviewPanel, { type OverviewTarget } from "./OverviewPanel.vue";
 import type { Programme } from "./api";
 import DevicePanel from "./DevicePanel.vue";
 import { ref } from "vue";
@@ -27,6 +28,33 @@ import {
 } from "./api";
 const guideEditor = ref<InstanceType<typeof GuideEditor>>();
 const guideChannel = ref("");
+const overviewKey = ref(0);
+const activeSection = ref<OverviewTarget | "overview">("overview");
+const navItems: { id: OverviewTarget | "overview"; label: string }[] = [
+  { id: "overview", label: "家庭概览" },
+  { id: "channels", label: "直播频道" },
+  { id: "subscriptions", label: "订阅刷新" },
+  { id: "health", label: "播放源检测" },
+  { id: "catalogs", label: "电影片库" },
+  { id: "updates", label: "应用更新" },
+  { id: "devices", label: "设备管理" },
+];
+function bumpOverview() {
+  overviewKey.value += 1;
+}
+function jumpTo(target: OverviewTarget | "overview") {
+  activeSection.value = target;
+  const el = document.getElementById("section-" + target);
+  if (!el) return;
+  if (el instanceof HTMLDetailsElement && !el.open) {
+    el.open = true;
+  }
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function applyDraft(next: Draft) {
+  state.value = next;
+  bumpOverview();
+}
 function saveGuide(rows: Programme[]) {
   run(async () => {
     const { revision, ...draft } = state.value!;
@@ -37,6 +65,7 @@ function saveGuide(rows: Programme[]) {
       ...rows,
     ];
     state.value = await request<Draft>("channels", "PUT", { ...draft, guide });
+    bumpOverview();
     guideEditor.value?.close();
     ElMessage.success("节目单已保存，发布后电视生效");
   });
@@ -77,6 +106,7 @@ function restore(id: number) {
       revision,
     });
     syncPolicy();
+    bumpOverview();
     showVersions.value = false;
     ElMessage.success("已恢复并发布");
   });
@@ -115,6 +145,7 @@ async function run(action: () => Promise<void>) {
 async function refresh() {
   state.value = await request<Draft>("channels");
   syncPolicy();
+  bumpOverview();
 }
 function signIn() {
   run(async () => {
@@ -143,6 +174,7 @@ async function save(
     version: state.value!.version,
   });
   editing.value = false;
+  bumpOverview();
   ElMessage.success("草稿已保存，发布后电视生效");
 }
 function submit() {
@@ -194,6 +226,7 @@ function publish() {
       version,
       revision,
     });
+    bumpOverview();
     ElMessage.success("已发布公开配置");
   });
 }
@@ -219,13 +252,30 @@ function publish() {
   </form>
   <template v-else>
     <aside>
-      <strong><Monitor width="28" />家视</strong><span>直播管理</span
-      ><el-button link @click="run(logout)">退出</el-button>
+      <strong><Monitor width="28" />家视</strong>
+      <nav class="side-nav" aria-label="后台导航">
+        <button
+          v-for="item in navItems"
+          :key="item.id"
+          type="button"
+          class="side-link"
+          :class="{ active: activeSection === item.id }"
+          @click="jumpTo(item.id)"
+        >
+          {{ item.label }}
+        </button>
+      </nav>
+      <el-button link @click="run(logout)">退出</el-button>
     </aside>
     <main>
-      <header>
+      <OverviewPanel
+        :refresh-key="overviewKey"
+        @expired="state = undefined"
+        @navigate="jumpTo"
+      />
+      <header id="section-channels">
         <div>
-          <h1>直播频道</h1>
+          <h2>直播频道</h2>
           <small
             >草稿 v{{ state.version }} ·
             <span>{{
@@ -251,7 +301,7 @@ function publish() {
         :busy="busy"
         :version="state.version"
         :run="run"
-        @saved="state = $event"
+        @saved="applyDraft"
       />
       <details>
         <summary>播放策略与发布历史</summary>
@@ -347,16 +397,24 @@ function publish() {
       <HealthPanel
         :draft-version="state.version"
         @expired="state = undefined"
+        @changed="bumpOverview"
       />
       <MovieCatalogs
         :draft="state"
         :busy="busy"
         :run="run"
         :blank="blank"
-        @saved="state = $event"
+        @saved="applyDraft"
       />
-      <UpdatePublisher :busy="busy" @publish="run" />
-      <DevicePanel @expired="state = undefined" />
+      <UpdatePublisher
+        :busy="busy"
+        @publish="run"
+        @changed="bumpOverview"
+      />
+      <DevicePanel
+        @expired="state = undefined"
+        @changed="bumpOverview"
+      />
     </main>
     <GuideEditor ref="guideEditor" :busy="busy" @save="saveGuide" />
     <el-dialog
@@ -464,10 +522,28 @@ article > div {
 aside strong {
   font-size: 23px;
 }
-aside span {
-  background: #234674;
-  padding: 12px;
+.side-nav {
+  display: grid;
+  gap: 6px;
+}
+.side-link {
+  border: 0;
+  background: transparent;
+  color: #cbd7ea;
+  text-align: left;
+  font: inherit;
+  padding: 10px 12px;
   border-radius: 8px;
+  cursor: pointer;
+}
+.side-link:hover {
+  background: #1c3356;
+  color: white;
+}
+.side-link.active {
+  background: #234674;
+  color: white;
+  font-weight: 600;
 }
 aside .el-button {
   margin-top: auto;
@@ -476,6 +552,10 @@ aside .el-button {
 main {
   margin-left: 212px;
   padding: 4vw;
+  min-width: 0;
+}
+main > section + section {
+  margin-top: 24px;
 }
 header,
 article {
@@ -491,6 +571,10 @@ header {
 h1 {
   margin: 0 0 6px;
   font-size: 24px;
+}
+h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
 }
 article {
   padding: 16px 0;
@@ -518,23 +602,33 @@ mark {
   aside {
     position: static;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     width: 100%;
-    padding: 12px 16px;
-    gap: 12px;
+    padding: 12px 14px;
+    gap: 10px;
   }
-  aside span {
-    padding: 6px;
+  .side-nav {
+    order: 3;
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .side-link {
+    padding: 6px 10px;
+    font-size: 13px;
+    background: #1a3052;
   }
   aside .el-button {
     margin: 0 0 0 auto;
   }
   main {
     margin: 0;
-    padding: 20px 12px;
+    padding: 16px 12px;
   }
   section {
-    padding: 0 14px;
+    padding: 14px;
     display: flow-root;
   }
   article {

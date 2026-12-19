@@ -4,7 +4,7 @@ import { ElButton, ElMessage } from "element-plus";
 import { request, authenticated } from "./api";
 type Device = { deviceId: string; enabled: boolean };
 type Policy = { limit: number | null; graceDays: number; devices: Device[] };
-const emit = defineEmits(["expired"]);
+const emit = defineEmits(["expired", "changed"]);
 const state = ref<Policy>();
 const busy = ref(false);
 async function load() {
@@ -35,6 +35,7 @@ function save() {
       graceDays: data.graceDays,
     });
     ElMessage.success("设备策略已保存");
+    emit("changed");
   });
 }
 function toggle(device: Device) {
@@ -42,12 +43,13 @@ function toggle(device: Device) {
     const enabled = !device.enabled;
     await request("devices/" + device.deviceId, "PUT", { enabled });
     device.enabled = enabled;
+    emit("changed");
   });
 }
 onMounted(() => run(load));
 </script>
 <template>
-  <section>
+  <section id="section-devices">
     <header>
       <h2>设备管理</h2>
       <el-button :disabled="busy" @click="run(load)">刷新设备</el-button>

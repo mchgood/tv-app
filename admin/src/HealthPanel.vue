@@ -12,7 +12,7 @@ import {
 const props = defineProps<{
   draftVersion: number;
 }>();
-const emit = defineEmits<{ expired: [] }>();
+const emit = defineEmits<{ expired: []; changed: [] }>();
 
 const state = ref<HealthSnapshot>();
 const busy = ref(false);
@@ -61,6 +61,7 @@ async function load() {
 function checkAll() {
   run(async () => {
     state.value = await request<HealthSnapshot>("health/check", "POST");
+    emit("changed");
     ElMessage.success("服务端线路健康检测已完成");
   });
 }
@@ -70,6 +71,7 @@ function checkChannel(channel: HealthChannel) {
     state.value = await request<HealthSnapshot>("health/check", "POST", {
       channelId: channel.channelId,
     });
+    emit("changed");
     ElMessage.success(`已完成「${channel.name}」线路检测`);
   });
 }
@@ -86,6 +88,7 @@ function toggleFamilyOnly(channel: HealthChannel, line: HealthLine) {
       "PUT",
       { familyOnly: next },
     );
+    emit("changed");
     ElMessage.success(
       next
         ? "已设为家庭专属线路，服务端不可达时不再降级"
@@ -104,7 +107,7 @@ watch(
 </script>
 
 <template>
-  <section class="health-panel">
+  <section id="section-health" class="health-panel">
     <header>
       <div>
         <h2>播放源健康检测</h2>
