@@ -340,15 +340,16 @@ class LiveViewModel(
     /**
      * 主菜单 7 项点击分发：
      * - 电视直播：关闭主菜单回到直播；
-     * - 电影 / 电视剧：有可用片库且功能开启时打开对应海报墙，浏览期间不中断直播；
+     * - 电影 / 电视剧 / 搜索：有可用片库且功能开启时打开对应浮层，浏览期间不中断直播；
      * - 我的收藏：直接打开本机收藏浮层；
      * - 设置：优先调用回调打开设置面板，未接入时友好提示且不中断直播；
-     * - 搜索 / 观看历史：未交付阶段给出友好中文提示，不中断直播。
+     * - 观看历史：未交付阶段给出友好中文提示，不中断直播。
      */
     fun onMainMenuItemSelected(
         item: MainMenuItem,
         onOpenMovies: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
         onOpenSeries: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
+        onOpenSearch: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
         onOpenSettings: (() -> Unit)? = null,
     ) {
         when (item) {
@@ -372,7 +373,13 @@ class LiveViewModel(
                 }
             }
             MainMenuItem.SEARCH -> {
-                showToast(VOD_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
+                val config = uiState.value.config
+                if (config == null || !config.features.search || onOpenSearch == null) {
+                    showToast(SEARCH_UNAVAILABLE_MESSAGE, autoDismissMs = toastDurationMs)
+                } else {
+                    closeOverlay()
+                    onOpenSearch(config.catalogs)
+                }
             }
 
             MainMenuItem.FAVORITES -> openFavorites()
@@ -776,6 +783,7 @@ class LiveViewModel(
 
         const val CHANNEL_NOT_FOUND_MESSAGE = "没有这个频道"
         const val VOD_COMING_SOON_MESSAGE = "点播功能即将上线"
+        const val SEARCH_UNAVAILABLE_MESSAGE = "当前暂不可使用搜索功能"
         const val NO_HISTORY_MESSAGE = "暂无观看历史"
         const val SETTINGS_COMING_SOON_MESSAGE = "设置功能即将上线"
         const val NO_PROGRAM_GUIDE_MESSAGE = "暂无节目单"

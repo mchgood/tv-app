@@ -124,3 +124,11 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 - **苹果 CMS（`type="cms"`）**：向 `endpoint` 追加 `ac=detail`，读取 `list` 中剧集条目（含 `vod_name`、`vod_year`、`vod_pic`、`vod_actor`、`vod_content`、`vod_play_from`、`vod_play_url`，可选 `vod_season`）。`vod_play_url` 按 `$$$` 拆分多条线路组，组内按 `#` 拆分分集项，每项格式为 `标签$地址`；仅识别带明确正整数集号的标签（如 `第01集`、`第2季第04集`、`EP03`、`S02E05`、`01`、`08-重逢`），丢弃“高清”“正片”等无集号片段。各季按季号升序、每季分集按集号升序，同季同集保留多条播放线路。
 - **自定义 JSON（`type="json"`）**：读取顶层 `series` 数组，每项含 `title`（必填）、可选 `id`、`year`、`poster`、`actors`、`summary`，支持单季平铺 `episodes` 或多季 `seasons:[{season,title,episodes}]`。每个分集须包含正整数 `episode`（兼容 `episodeNumber`/`number`）及至少一条有效 `url` 或 `lines:[{id,label,url}]`。
 - **点播播放状态扩展点**：电视端 `SeriesPlaybackController` 与 `VodPlaybackObserver` / `VodPlaybackObserverRegistry` 暴露当前作品标识、季号、集号、线路列表、播放阶段（`VodPlaybackPhase`）与进度回调，供后续 #22（观看历史续播）与 #23（点播换源）直接挂载。
+
+## 多源影视搜索与结果合并（#21）
+
+沿用已发布的点播片库列表 `catalogs:[{id,name,type,endpoint}]` 与安全限流边界（单源超时 6 秒、禁止重定向、2 MiB 响应上限、仅允许无凭据 HTTP(S) 播放地址、不执行任何远程插件）。
+
+- **多源并发检索与首字母兜底**：苹果 CMS 优先请求 `?ac=detail&wd=<关键词>`，自定义 JSON 优先请求 `?wd=<关键词>`；若远端返回空列表（例如接口不支持 `ZHZ` 等拼音首字母查询），电视端自动回退拉取列表并在本机通过轻量汉字拼音首字母与中英数字匹配器过滤。各片库通过 `supervisorScope` 与单源超时互相隔离，单个接口超时或返回错误时保留其余片库有效结果并在界面标注降级片库名称。
+- **严格跨源身份合并边界**：仅当两条候选记录的规范化名称、有效年份、明确作品类型（电影或电视剧）、季数（如有）以及电视剧集数/集号集合均明确存在且完全一致时，才合并为一条结果并保留全部来源的可选播放线路；同名不同年份、不同类型、不同季数、集数冲突、缺年份、缺类型或存在缺集号线路时严禁自动合并，必须独立展示。
+- **本机搜索历史与扫码接入点**：搜索历史通过 Jetpack DataStore 仅保存于当前电视本机，支持去重置顶、限制条数与一键清空，绝不向服务端上传且不同设备互不影响；同时在搜索会话与主界面暴露 `onExternalKeywordSubmitted(keyword)` 公开接入点，供后续 #26 局域网手机扫码搜索直接推送关键词。
