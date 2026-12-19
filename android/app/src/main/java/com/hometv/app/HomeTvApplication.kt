@@ -26,6 +26,9 @@ import com.hometv.app.player.LivePlayer
 import com.hometv.app.player.MediaSourceFactoryProvider
 import com.hometv.app.power.AutoStartManager
 import com.hometv.app.power.DataStoreAutoStartPreferences
+import com.hometv.app.search.DataStoreSearchHistoryStore
+import com.hometv.app.search.InMemorySearchHistoryStore
+import com.hometv.app.search.SearchHistoryStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,6 +51,7 @@ class AppContainer(
     val autoStartManager: AutoStartManager? = null,
     val deviceAccess: DeviceAccess? = null,
     val lineHistoryStore: LineHistoryStore = InMemoryLineHistoryStore(),
+    val searchHistoryStore: SearchHistoryStore = InMemorySearchHistoryStore(),
 )
 
 class HomeTvApplication : Application() {
@@ -85,6 +89,7 @@ class HomeTvApplication : Application() {
             preferences = DataStoreAutoStartPreferences.create(this),
         )
         val lineHistoryStore = DataStoreLineHistoryStore(this)
+        val searchHistoryStore = DataStoreSearchHistoryStore(this)
         AppContainer(
             okHttpClient = okHttp,
             configEndpointProvider = endpointProvider,
@@ -96,6 +101,7 @@ class HomeTvApplication : Application() {
             configCacheStore = cacheStore,
             autoStartManager = autoStartManager,
             lineHistoryStore = lineHistoryStore,
+            searchHistoryStore = searchHistoryStore,
             // 仅信任构建注入的服务域名，不允许调试 Intent 改写凭据目的地。
             deviceAccess = BuildConfig.DEFAULT_CONFIG_URL.toHttpUrlOrNull()
                 ?.takeIf { it.isHttps && it.host != "demo.invalid" }

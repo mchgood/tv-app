@@ -27,6 +27,9 @@ import com.hometv.app.player.LivePlayer
 import com.hometv.app.power.AutoStartManager
 import com.hometv.app.power.DataStoreAutoStartPreferences
 import com.hometv.app.power.PlaybackLifecycleController
+import com.hometv.app.search.MultiSourceSearchEngine
+import com.hometv.app.search.SearchDialog
+import com.hometv.app.search.SearchHistoryStore
 import com.hometv.app.ui.input.BackPressAction
 import com.hometv.app.ui.input.BackPressHandler
 import com.hometv.app.ui.input.CenterKeyLongPressDetector
@@ -65,6 +68,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var liveCenterKeyDetector: CenterKeyLongPressDetector
     private lateinit var guidePanel: com.hometv.app.ui.overlay.GuidePanel
     private lateinit var backPressHandler: BackPressHandler
+    private lateinit var searchEngine: MultiSourceSearchEngine
+    private lateinit var searchHistoryStore: SearchHistoryStore
+    private var activeSearchDialog: SearchDialog? = null
     private var consumeCenterUpFromOverlay: Boolean = false
     private var latestAutoStartEnabled: Boolean = DataStoreAutoStartPreferences.DEFAULT_AUTO_START_ENABLED
 
@@ -81,6 +87,8 @@ class MainActivity : AppCompatActivity() {
             ?: AutoStartManager(this, DataStoreAutoStartPreferences.create(this))
         livePlayer = container.livePlayerFactory()
         livePlayer.attachSurface(binding.playerView)
+        searchEngine = MultiSourceSearchEngine(container.okHttpClient)
+        searchHistoryStore = container.searchHistoryStore
 
         playbackCoordinator = DefaultLivePlaybackCoordinator(
             player = livePlayer,
@@ -141,6 +149,7 @@ class MainActivity : AppCompatActivity() {
                 viewModel.onMainMenuItemSelected(
                     item = item,
                     onOpenMovies = { com.hometv.app.movie.MovieDialog(this, it).show() },
+                    onOpenSearch = { catalogs -> openSearchDialog(catalogs) },
                     onOpenSettings = { viewModel.setOverlay(OverlayLayer.SETTINGS) },
                 )
             },
@@ -190,6 +199,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        activeSearchDialog?.dismiss()
+        activeSearchDialog = null
         channelInfoBarController.clear()
         liveCenterKeyDetector.cancel()
         channelListOverlayController.cancelPendingGestures()
@@ -493,6 +504,44 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * 预留给 #26（局域网手机扫码搜索）的宿主级公开接入点：
+     * 若当前已打开搜索浮层则直接推入关键词，未打开时若配置允许则先打开搜索浮层再执行检索。
+     */
+    fun onExternalKeywordSubmitted(keyword: String) {
+        val current = activeSearchDialog
+        if (current != null && current.isShowing) {
+            current.onExternalKeywordSubmitted(keyword)
+            return
+        }
+        val config = viewModel.uiState.value.config ?: return
+        if (!config.features.search) return
+        val dialog = openSearchDialog(config.catalogs)
+        dialog.onExternalKeywordSubmitted(keyword)
+    }
+
+    private fun openSearchDialog(catalogs: List<com.hometv.app.model.CatalogSource>): SearchDialog {
+        activeSearchDialog?.dismiss()
+        val family = viewModel.uiState.value.config?.family
+        lateinit var dialog: SearchDialog
+        dialog = SearchDialog(
+            host = this,
+            sources = catalogs,
+            searchEngine = searchEngine,
+            historyStore = searchHistoryStore,
+            blockedKeywords = family?.blockedKeywords.orEmpty(),
+            blockedCategories = family?.blockedCategories.orEmpty(),
+            onDialogDismissed = {
+                if (activeSearchDialog === dialog) {
+                    activeSearchDialog = null
+                }
+            },
+        )
+        activeSearchDialog = dialog
+        dialog.show()
+        return dialog
     }
 
     private fun toggleAutoStart() {
