@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
-import { ElButton, ElMessage } from "element-plus";
+import { ElButton, ElMessageBox, ElMessage } from "element-plus";
 import { request, authenticated, type DeviceGroup, type DeviceItem } from "./api";
 type Policy = { limit: number | null; graceDays: number; devices: DeviceItem[] };
-defineProps<{
+const props = defineProps<{
   groups: DeviceGroup[];
 }>();
 const emit = defineEmits(["expired", "moved", "changed"]);
@@ -52,6 +52,8 @@ function changeGroup(device: DeviceItem, rawGroupId: string) {
   const nextGroupId = rawGroupId || null;
   run(async () => {
     await request("devices/" + device.deviceId, "PUT", {
+      currentPin: props.groups.find(g => g.groupId === device.groupId)?.overrides.family?.pinRequired
+        ? (await ElMessageBox.prompt("请输入原分组家庭 PIN", "移出分组", { inputType: "password" })).value : undefined,
       groupId: nextGroupId,
     });
     device.groupId = nextGroupId;

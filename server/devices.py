@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from groups import ensure_groups_schema, merge_group_config, mount_groups
+from groups import PinInput, require_pin, ensure_groups_schema, merge_group_config, mount_groups
 
 
 class Registration(BaseModel):
@@ -23,7 +23,7 @@ class Policy(BaseModel):
     graceDays: int = Field(ge=1, le=3650, strict=True)
 
 
-class Access(BaseModel):
+class Access(PinInput):
     model_config = ConfigDict(extra="forbid")
     enabled: bool | None = Field(default=None, strict=True)
     groupId: UUID | None = None
@@ -143,6 +143,8 @@ def mount_devices(app, admin, directory):
                         raise HTTPException(404, "找不到设备分组")
             else:
                 next_group = existing["groupId"]
+            if existing["groupId"] != next_group:
+                require_pin(db, existing["groupId"], body.currentPin)
             db.execute(
                 "UPDATE devices SET enabled=?, groupId=? WHERE deviceId=?",
                 (int(next_enabled), next_group, target_id),
@@ -191,6 +193,16 @@ def mount_devices(app, admin, directory):
             ).fetchone():
                 raise HTTPException(401, "设备凭据无效")
             return grant(db, digest)
+
+    @app.post("/v1/devices/settings")
+    def verify_settings(body: PinInput, digest=Depends(credential)):
+        with transaction() as db:
+            result = grant(db, digest)
+            if isinstance(result, JSONResponse):
+                return result
+            group = db.execute("SELECT groupId FROM devices WHERE digest=?", (digest,)).fetchone()
+            require_pin(db, group[0], body.currentPin)
+            return {"allowed": True}
 
     @app.get("/v1/config")
     def config(digest=Depends(credential)):

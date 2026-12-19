@@ -17,6 +17,7 @@ import com.hometv.app.model.Channel
 import com.hometv.app.model.PlaybackPolicy
 import com.hometv.app.model.ProgramGuideInfo
 import com.hometv.app.model.RemoteConfig
+import com.hometv.app.model.restricted
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.playback.LivePlaybackState
 import com.hometv.app.ui.overlay.ChannelInfoBarTimer
@@ -51,6 +52,7 @@ class LiveViewModel(
     infoBarHideDelayMs: Long = ChannelInfoBarTimer.DEFAULT_HIDE_DELAY_MS,
     private val programGuideProvider: ((Channel) -> ProgramGuideInfo?)? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val savedFamily: () -> com.hometv.app.model.FamilyRules? = { null },
     private val deviceConfigFlow: Flow<RemoteConfig?> = flowOf(null),
 ) : ViewModel() {
 
@@ -88,11 +90,11 @@ class LiveViewModel(
         // 设备分组配置优先于公开配置生效；设备服务故障、禁用或未配置时自动回退公开配置，不阻塞直播
         if (deviceConfig != null) {
             ConfigState.Ready(
-                config = deviceConfig,
+                config = deviceConfig.restricted(deviceConfig.family),
                 source = ConfigSource.NETWORK,
             )
         } else {
-            publicState
+            if (publicState is ConfigState.Ready) publicState.copy(config = publicState.config.restricted(savedFamily() ?: publicState.config.family)) else publicState
         }
     }
 
@@ -477,6 +479,17 @@ class LiveViewModel(
     }
 
     private suspend fun handleConfigReady(newConfig: RemoteConfig) {
+        if (newConfig.channels.isEmpty()) {
+            pendingSwitchJob?.cancel()
+            lastAppliedConfig = newConfig
+            initialPlaybackTriggered = false
+            _selectedChannel.value = null
+            replay = null
+            replayId = null
+            playbackCoordinator.clearChannel()
+            showToast("没有允许观看的频道，请联系维护者")
+            return
+        }
         if (!initialPlaybackTriggered) {
             val target = resolveInitialChannel(newConfig)
             if (target != null) {
@@ -671,6 +684,7 @@ class LiveViewModel(
     }
 
     private fun commitChannelPlayback(channel: Channel) {
+        if (lastAppliedConfig?.channels?.contains(channel) == false) return
         if (replay != null) showToast(null)
         replay = null
         replayId = null
@@ -720,7 +734,7 @@ class LiveViewModel(
         val isPendingSwitch = selectedChannel != null && selectedChannel.id != playbackChannel?.id
         val baseChannel = selectedChannel ?: playbackChannel ?: config?.findDefaultChannel()
         val channel = if (baseChannel != null && config != null) {
-            config.channels.firstOrNull { it.id == baseChannel.id } ?: baseChannel
+            config.channels.firstOrNull { it.id == baseChannel.id } ?: config.findDefaultChannel()
         } else {
             baseChannel
         }

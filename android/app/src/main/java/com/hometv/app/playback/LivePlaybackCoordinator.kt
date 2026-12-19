@@ -72,6 +72,8 @@ interface LivePlaybackCoordinator {
      */
     fun updatePausedChannel(channel: Channel)
 
+    fun clearChannel() = onHostStop()
+
     fun onHostStop()
 
     fun onHostStart()
@@ -207,6 +209,12 @@ class DefaultLivePlaybackCoordinator(
         if (!pausedByLifecycle) return
         currentChannel = channel
         _playbackState.value = LivePlaybackState.PausedForLifecycle(channel)
+    }
+
+    override fun clearChannel() {
+        onHostStop()
+        currentChannel = null
+        _playbackState.value = LivePlaybackState.Idle
     }
 
     override fun onHostStop() {

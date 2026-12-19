@@ -24,7 +24,7 @@ data class Programme(
 }
 
 // 可选节目单独立解析，单条格式异常不影响频道配置和换台。
-class ProgrammeGuide(raw: JsonElement?) {
+class ProgrammeGuide(raw: JsonElement?, private val rules: FamilyRules = FamilyRules()) {
     private val rows = (raw as? JsonArray).orEmpty().mapNotNull {
         runCatching { codec.decodeFromJsonElement<Programme>(it) }.getOrNull()
     }.filter {
@@ -32,6 +32,7 @@ class ProgrammeGuide(raw: JsonElement?) {
     }.sortedBy { it.start }.groupBy { it.channelId }
 
     fun today(id: String, now: Long): List<Programme> {
+        if (id in rules.blockedChannels) return emptyList()
         val day = java.util.Calendar.getInstance().apply {
             timeInMillis = now * 1000
             set(java.util.Calendar.HOUR_OF_DAY, 0)
@@ -44,6 +45,7 @@ class ProgrammeGuide(raw: JsonElement?) {
     }
 
     fun info(id: String, now: Long): ProgramGuideInfo? {
+        if (id in rules.blockedChannels) return null
         val entries = rows[id] ?: return null
         val current = entries.firstOrNull { now >= it.start && now < it.end }
         val next = entries.firstOrNull { it.start > now }

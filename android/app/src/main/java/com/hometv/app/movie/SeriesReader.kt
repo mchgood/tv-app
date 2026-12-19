@@ -1,5 +1,7 @@
 package com.hometv.app.movie
 
+import com.hometv.app.model.familyCategories
+
 import com.hometv.app.model.CatalogSource
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
@@ -95,6 +97,7 @@ object SeriesReader {
 
             val rawId = obj.stringField("vod_id").ifBlank { "cms-${source.id}-$index-$title" }
             Series(
+                familyCategory = obj.familyCategories(),
                 id = "${source.id}:$rawId".take(128),
                 title = title,
                 year = obj.stringField("vod_year").take(4).toIntOrNull()?.takeIf { it in 1900..2100 },
@@ -146,6 +149,7 @@ object SeriesReader {
 
             val rawId = obj.stringField("id").ifBlank { "json-${source.id}-$index-$title" }
             Series(
+                familyCategory = obj.familyCategories(),
                 id = "${source.id}:$rawId".take(128),
                 title = title,
                 year = obj.intField("year")?.takeIf { it in 1900..2100 },

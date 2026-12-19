@@ -199,6 +199,7 @@ export interface FamilyOverrides {
   blockedKeywords?: string[] | null;
   pinRequired?: boolean | null;
   hasPin?: boolean;
+  newPin?: string;
 }
 export interface GroupOverrides {
   defaultChannelId?: string | null;

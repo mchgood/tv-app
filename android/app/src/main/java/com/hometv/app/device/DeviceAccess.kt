@@ -11,7 +11,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.transformLatest
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -57,12 +56,27 @@ class DeviceAccess(
             delay((prefs.getLong("expiresAt", 0) - now()).coerceAtLeast(0))
             emit(null)
         }
-    }.distinctUntilChanged()
+    }
 
     private fun decode(raw: String): RemoteConfig? = runCatching {
         OkHttpRemoteConfigFetcher.DefaultConfigJson.decodeFromString(RemoteConfig.serializer(), raw)
             .takeIf { RemoteConfigValidator().validate(it) == ConfigValidationResult.Valid }
     }.getOrNull()
+
+    fun family(): com.hometv.app.model.FamilyRules {
+        val saved = prefs.getString("family", null)
+            ?: return prefs.getString("config", null)?.let(::decode)?.family ?: com.hometv.app.model.FamilyRules()
+        return kotlinx.serialization.json.Json.decodeFromString(com.hometv.app.model.FamilyRules.serializer(), saved)
+    }
+
+    fun verifySettings(pin: String): Boolean = runCatching {
+        if (!origin.isHttps && origin.host !in setOf("localhost", "127.0.0.1")) return false
+        val key = prefs.getString("key", null) ?: return false
+        val request = Request.Builder().url(requireNotNull(origin.resolve("/v1/devices/settings")))
+            .header("Authorization", "Bearer $key")
+            .post(JSONObject().put("currentPin", pin).toString().toRequestBody("application/json".toMediaType())).build()
+        http.newCall(request).execute().use { it.code == 200 && JSONObject(it.body!!.string()).getBoolean("allowed") }
+    }.getOrDefault(false)
 
     fun currentConfig(): RemoteConfig? {
         val snapshot = prefs.all
@@ -99,7 +113,7 @@ class DeviceAccess(
         if (body != null) request.post(body.toString().toRequestBody("application/json".toMediaType()))
         http.newCall(request.build()).execute().use { response ->
             if (response.code == 401 || response.code == 403) {
-                val edit = prefs.edit().remove("config").remove("expiresAt")
+                val edit = prefs.edit().putString("family", kotlinx.serialization.json.Json.encodeToString(com.hometv.app.model.FamilyRules.serializer(), family())).remove("config").remove("expiresAt")
                 if (response.code == 401) edit.remove("deviceId")
                 edit.commit()
                 changes.value++
@@ -118,8 +132,9 @@ class DeviceAccess(
             } else {
                 check(device == prefs.getString("deviceId", null))
                 val raw = result.getJSONObject("config").toString()
-                check(decode(raw) != null)
+                val rules = requireNotNull(decode(raw)).family
                 prefs.edit().putString("config", raw)
+                    .putString("family", kotlinx.serialization.json.Json.encodeToString(com.hometv.app.model.FamilyRules.serializer(), rules))
                     .putLong("expiresAt", result.getLong("expiresAt")).commit()
                 changes.value++
             }

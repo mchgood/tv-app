@@ -1,5 +1,7 @@
 package com.hometv.app.movie
 
+import com.hometv.app.model.allowsVod
+
 import android.app.Dialog
 import android.content.Intent
 import android.graphics.Color
@@ -37,6 +39,7 @@ class MovieDialog(
     private val sources: List<CatalogSource>,
     private val mediaType: CatalogMediaType = CatalogMediaType.MOVIE,
     private val reader: (CatalogSource) -> List<Movie> = { MovieReader.read(it, mediaType) },
+    private val family: com.hometv.app.model.FamilyRules = com.hometv.app.model.FamilyRules(),
 ) : Dialog(host, android.R.style.Theme_Material_NoActionBar_Fullscreen) {
 
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
@@ -157,7 +160,7 @@ class MovieDialog(
                 launch {
                     val items = withContext(Dispatchers.IO) {
                         try {
-                            reader(source)
+                            reader(source).filter { family.allowsVod(it.title, it.categories.joinToString(" ")) }
                         } catch (_: Exception) {
                             emptyList()
                         }
