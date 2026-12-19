@@ -4,6 +4,7 @@
     <dimen name="text_body">18sp</dimen>
     <dimen name="text_body_elder">22sp</dimen>
     <dimen name="text_channel_number">56sp</dimen>
+    <dimen name="text_digit_input">42sp</dimen>
     <dimen name="text_program_title">31sp</dimen>
     <dimen name="text_panel_title">22sp</dimen>
     <dimen name="text_brand_title">22sp</dimen>
@@ -26,4 +27,6 @@
     <dimen name="channel_list_width">490dp</dimen>
     <dimen name="brand_icon_size">28dp</dimen>
     <dimen name="toast_bottom_margin">72dp</dimen>
+    <dimen name="digit_overlay_margin_top">32dp</dimen>
+    <dimen name="digit_overlay_margin_end">40dp</dimen>
 </resources>

@@ -43,4 +43,5 @@ data class LiveUiState(
     val activeOverlay: OverlayLayer = OverlayLayer.NONE,
     val errorOverlay: ErrorOverlayState? = null,
     val toastMessage: String? = null,
+    val digitInput: String = "",
 )

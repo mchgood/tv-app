@@ -50,6 +50,7 @@ class MainActivity : AppCompatActivity() {
             configRepository = configRepository,
             playbackCoordinator = playbackCoordinator,
             externalScope = lifecycleScope,
+            channelMemoryStore = container.channelMemoryStore,
         )
 
         errorOverlayController = ErrorOverlayController(
@@ -87,16 +88,76 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN &&
-            errorOverlayController.isErrorVisible() &&
-            (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)
-        ) {
-            if (event.repeatCount == 0) {
-                viewModel.onRetryPressed()
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (handleKeyDown(event)) {
+                return true
             }
-            return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleKeyDown(event: KeyEvent): Boolean {
+        val state = viewModel.uiState.value
+        val keyCode = event.keyCode
+
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0) {
+            if (viewModel.cancelDigitInput()) {
+                return true
+            }
+        }
+
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+            if (state.digitInput.isNotEmpty()) {
+                if (event.repeatCount == 0) {
+                    viewModel.confirmDigitInput()
+                }
+                return true
+            }
+            if (errorOverlayController.isErrorVisible()) {
+                if (event.repeatCount == 0) {
+                    viewModel.onRetryPressed()
+                }
+                return true
+            }
+        }
+
+        if (canSwitchChannelInOverlay(state)) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    viewModel.switchToPreviousChannel()
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    viewModel.switchToNextChannel()
+                    return true
+                }
+
+                else -> {
+                    val digit = mapKeyCodeToDigit(keyCode)
+                    if (digit != null) {
+                        if (event.repeatCount == 0) {
+                            viewModel.onDigitPressed(digit)
+                        }
+                        return true
+                    }
+                }
+            }
+        }
+
+        return false
+    }
+
+    private fun canSwitchChannelInOverlay(state: LiveUiState): Boolean =
+        state.activeOverlay == OverlayLayer.NONE ||
+            (state.activeOverlay == OverlayLayer.ERROR && state.errorOverlay is ErrorOverlayState.ChannelPlaybackFailed)
+
+    private fun mapKeyCodeToDigit(keyCode: Int): Int? = when (keyCode) {
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> keyCode - KeyEvent.KEYCODE_0
+        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> keyCode - KeyEvent.KEYCODE_NUMPAD_0
+        else -> null
     }
 
     private fun observeUiState() {
@@ -104,9 +165,19 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.uiState.collect { state ->
                     errorOverlayController.render(state)
+                    renderDigitInput(state.digitInput)
                     renderToast(state.toastMessage)
                 }
             }
+        }
+    }
+
+    private fun renderDigitInput(digits: String) {
+        if (digits.isEmpty()) {
+            binding.digitInputView.visibility = View.GONE
+        } else {
+            binding.digitInputView.text = digits
+            binding.digitInputView.visibility = View.VISIBLE
         }
     }
 
