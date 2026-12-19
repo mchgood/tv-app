@@ -115,7 +115,27 @@ async function load() {
   emit("changed", groups.value);
 }
 
+const channelsBlocked = ref<string[]>([]);
+const categories = ref("");
+const keywords = ref("");
+const currentPin = ref("");
+const newPin = ref("");
+const protectedGroup = ref(false);
+const clearPin = ref(false);
+function resetFamily(group?: DeviceGroup) {
+  const family = group?.overrides.family;
+  channelsBlocked.value = [...(family?.blockedChannels ?? [])];
+  categories.value = family?.blockedCategories?.join("\n") ?? "";
+  keywords.value = family?.blockedKeywords?.join("\n") ?? "";
+  protectedGroup.value = !!family?.pinRequired;
+  clearPin.value = false;
+  currentPin.value = newPin.value = "";
+}
+function terms(text: string) {
+  return text.split(/[,，\n]/).map(t => t.trim()).filter(Boolean);
+}
 function openCreate() {
+  resetFamily();
   editingGroupId.value = null;
   groupName.value = "";
   overrideChannels.value = false;
@@ -132,6 +152,7 @@ function openCreate() {
 }
 
 function openEdit(group: DeviceGroup) {
+  resetFamily(group);
   editingGroupId.value = group.groupId;
   groupName.value = group.name;
   const ov = group.overrides ?? {};
@@ -222,6 +243,13 @@ function buildOverrides(): GroupOverrides {
   if (Object.keys(features).length > 0) {
     overrides.features = features;
   }
+  overrides.family = {
+    blockedChannels: channelsBlocked.value,
+    blockedCategories: terms(categories.value),
+    blockedKeywords: terms(keywords.value),
+    pinRequired: !clearPin.value && (protectedGroup.value || !!newPin.value),
+    newPin: clearPin.value ? undefined : newPin.value || undefined,
+  };
   return overrides;
 }
 
@@ -230,6 +258,7 @@ function submitGroup() {
     const payload = {
       name: groupName.value.trim(),
       overrides: buildOverrides(),
+      currentPin: currentPin.value || undefined,
     };
     if (editingGroupId.value) {
       await request("groups/" + editingGroupId.value, "PUT", payload);
@@ -250,7 +279,9 @@ function removeGroup(group: DeviceGroup) {
       "删除分组",
       { confirmButtonText: "确认删除", cancelButtonText: "取消" },
     );
-    await request("groups/" + group.groupId, "DELETE");
+    const pin = group.overrides.family?.pinRequired
+      ? (await ElMessageBox.prompt("输入当前家庭 PIN", "删除分组", { inputType: "password" })).value : undefined;
+    await request("groups/" + group.groupId, "DELETE", { currentPin: pin });
     ElMessage.success("分组已删除，组内设备已回到全局默认组");
     await load();
     emit("deleted");
@@ -326,6 +357,7 @@ onMounted(() => run(load));
 
     <el-dialog
       v-model="editing"
+      @closed="resetFamily()"
       :title="editingGroupId ? '编辑家庭分组' : '新建家庭分组'"
       width="min(560px, 94vw)"
     >
@@ -425,6 +457,17 @@ onMounted(() => run(load));
           </div>
         </div>
 
+        <div class="block">
+          <strong>家庭限制 · 默认过滤成人内容</strong>
+          <span>禁止观看的频道（含公开回退频道）</span>
+          <el-checkbox v-for="ch in [...new Map([...globalChannels, ...candidateChannels].map(c => [c.id, c] as const)).values()]" :key="ch.id"
+            :model-value="channelsBlocked.includes(ch.id)" @change="v => channelsBlocked = v ? [...channelsBlocked, ch.id] : channelsBlocked.filter(id => id !== ch.id)">{{ ch.name }}</el-checkbox>
+          <el-input v-model="categories" type="textarea" placeholder="禁止的影视分类，每行一个；启用后隐藏无分类内容" />
+          <el-input v-model="keywords" type="textarea" placeholder="禁止的影视关键词，每行一个" />
+          <el-input v-if="protectedGroup" v-model="currentPin" type="password" autocomplete="off" placeholder="当前家庭 PIN（修改必填）" />
+          <el-checkbox v-if="protectedGroup" v-model="clearPin">取消 PIN 保护</el-checkbox>
+          <el-input v-if="!clearPin" v-model="newPin" type="password" autocomplete="new-password" placeholder="新 PIN，4 至 8 位数字，留空不变" />
+        </div>
         <div class="dialog-footer">
           <el-button @click="editing = false">取消</el-button>
           <el-button

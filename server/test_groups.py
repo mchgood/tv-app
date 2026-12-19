@@ -130,7 +130,7 @@ def test_two_groups_overrides_inheritance_move_and_public_isolation(client, tmp_
     # 组 2（客厅）：覆盖频道表（含家庭受限/内网线路与备用线路）、默认台、不同功能开关与预留 family 字段
     private_url = "http://192.168.50.2:8080/iptv/ch1.m3u8?token=home-only"
     backup_url = "rtsp://192.168.50.2:554/ch1"
-    pin_hash = "sha256:secret-pin-hash-placeholder"
+    pin_hash = str(10000000 + secrets.randbelow(90000000))
     g2_resp = admin.post(
         groups,
         json={
@@ -160,7 +160,7 @@ def test_two_groups_overrides_inheritance_move_and_public_isolation(client, tmp_
                     "blockedCategories": ["成人"],
                     "blockedKeywords": ["深夜"],
                     "pinRequired": True,
-                    "pinHash": pin_hash,
+                    "newPin": pin_hash,
                 },
             },
         },
@@ -228,13 +228,22 @@ def test_two_groups_overrides_inheritance_move_and_public_isolation(client, tmp_
     assert pin_hash not in public_after
     assert "blockedCategories" not in public_after
 
+    endpoint = "/v1/devices/settings"
+    assert tv_b.post(endpoint, json={"currentPin": "0000"}).status_code == 403
+    assert tv_b.post(endpoint, json={"currentPin": pin_hash}).json() == {"allowed": True}
+    assert admin.put(f"{groups}/{g2_id}", json={"name": "改名"}).status_code == 403
+    assert tv_b.get("/v1/config").json()["config"] == cfg_b
+    assert admin.put(f"{devices}/{dev_b}", json={"enabled": False}).is_success
+    assert tv_b.post(endpoint, json={"currentPin": pin_hash}).status_code == 403
+    assert admin.put(f"{devices}/{dev_b}", json={"enabled": True}).is_success
     # 移组生效：将设备 A 从组 1 移到组 2，仅设备 A 变化，设备 B 不受影响
     assert admin.put(f"{devices}/{dev_a}", json={"groupId": g2_id}).status_code == 200
     assert tv_a.get("/v1/config").json()["config"]["defaultChannelId"] == "home-hd-1"
     assert tv_b.get("/v1/config").json()["config"]["defaultChannelId"] == "home-hd-1"
 
     # 将设备 B 移回全局默认组（groupId: None），仅设备 B 回到全局配置
-    assert admin.put(f"{devices}/{dev_b}", json={"groupId": None}).status_code == 200
+    assert admin.put(f"{devices}/{dev_b}", json={"groupId": None}).status_code == 403
+    assert admin.put(f"{devices}/{dev_b}", json={"groupId": None, "currentPin": pin_hash}).status_code == 200
     cfg_b_global = tv_b.get("/v1/config").json()["config"]
     assert cfg_b_global["defaultChannelId"] == ch_global_1["id"]
     assert [c["id"] for c in cfg_b_global["channels"]] == [
@@ -245,7 +254,8 @@ def test_two_groups_overrides_inheritance_move_and_public_isolation(client, tmp_
     assert tv_a.get("/v1/config").json()["config"]["defaultChannelId"] == "home-hd-1"
 
     # 删除组 2：仍在组 2 的设备 A 自动回到全局默认组
-    assert admin.delete(f"{groups}/{g2_id}").status_code == 204
+    assert admin.delete(f"{groups}/{g2_id}").status_code == 403
+    assert admin.request("DELETE", f"{groups}/{g2_id}", json={"currentPin": pin_hash}).status_code == 204
     cfg_a_after_delete = tv_a.get("/v1/config").json()["config"]
     assert cfg_a_after_delete["defaultChannelId"] == ch_global_1["id"]
     assert [c["id"] for c in cfg_a_after_delete["channels"]] == [

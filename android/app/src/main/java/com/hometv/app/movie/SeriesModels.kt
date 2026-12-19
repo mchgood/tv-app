@@ -84,6 +84,7 @@ data class Series(
     val summary: String = "",
     val seasons: List<SeriesSeason>,
     val sourceId: String = "",
+    val familyCategory: String = "",
 ) {
     init {
         require(title.isNotBlank()) { "剧名不能为空" }

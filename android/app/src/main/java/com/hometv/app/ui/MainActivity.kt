@@ -11,6 +11,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.hometv.app.BuildConfig
+import com.hometv.app.model.allowsVod
 import com.hometv.app.HomeTvApplication
 import com.hometv.app.R
 import com.hometv.app.config.CachedConfigRepository
@@ -76,6 +77,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var backPressHandler: BackPressHandler
     private lateinit var searchEngine: MultiSourceSearchEngine
     private lateinit var searchHistoryStore: SearchHistoryStore
+    private var settingsAccess: com.hometv.app.device.DeviceAccess? = null
+    private var catalogDialog: android.app.Dialog? = null
+    private var lastRules: com.hometv.app.model.FamilyRules? = null
     private var activeSearchDialog: SearchDialog? = null
     private var consumeCenterUpFromOverlay: Boolean = false
     private var latestAutoStartEnabled: Boolean = DataStoreAutoStartPreferences.DEFAULT_AUTO_START_ENABLED
@@ -89,6 +93,7 @@ class MainActivity : AppCompatActivity() {
         applyImmersiveFullscreen()
 
         val container = (application as HomeTvApplication).appContainer
+        settingsAccess = container.deviceAccess
         val configRepository = resolveConfigRepository(container)
         autoStartManager = container.autoStartManager
             ?: AutoStartManager(this, DataStoreAutoStartPreferences.create(this))
@@ -114,6 +119,7 @@ class MainActivity : AppCompatActivity() {
             externalScope = lifecycleScope,
             channelMemoryStore = container.channelMemoryStore,
             favoritesStore = container.channelFavoritesStore,
+            savedFamily = { container.deviceAccess?.family() },
             deviceConfigFlow = container.deviceAccess?.configs() ?: flowOf(null),
         )
         playbackLifecycleController = PlaybackLifecycleController(
@@ -163,19 +169,18 @@ class MainActivity : AppCompatActivity() {
             onItemSelected = { item ->
                 viewModel.onMainMenuItemSelected(
                     item = item,
-                    onOpenMovies = { com.hometv.app.movie.MovieDialog(this, it).show() },
-                    onOpenSeries = { com.hometv.app.movie.SeriesDialog(this, it).show() },
+                    onOpenMovies = { com.hometv.app.movie.MovieDialog(this, it, family = viewModel.uiState.value.config!!.family).also { catalogDialog = it; it.show() } },
+                    onOpenSeries = { com.hometv.app.movie.SeriesDialog(this, it, family = viewModel.uiState.value.config!!.family).also { catalogDialog = it; it.show() } },
                     onOpenSearch = { catalogs -> openSearchDialog(catalogs) },
                     onOpenHistory = {
                         com.hometv.app.ui.overlay.showLibrary(this, container) { type, title ->
                             val config = viewModel.uiState.value.config
                             config != null && config.catalogs.isNotEmpty() &&
                                 (if (type == com.hometv.app.history.VodMediaType.MOVIE) config.features.movies else config.features.series) &&
-                                config.family?.blockedKeywords.orEmpty().none { title.contains(it, true) } &&
-                                config.family?.blockedCategories.orEmpty().isEmpty()
+                                config.family.allowsVod(title, "")
                         }
                     },
-                    onOpenSettings = { viewModel.setOverlay(OverlayLayer.SETTINGS) },
+                    onOpenSettings = { openProtectedSettings(container.deviceAccess) },
                 )
             },
             onDismiss = { viewModel.closeOverlay() },
@@ -205,6 +210,29 @@ class MainActivity : AppCompatActivity() {
         )
         observeUiState()
         viewModel.start()
+    }
+
+    private fun openProtectedSettings(access: com.hometv.app.device.DeviceAccess?) {
+        val rules = viewModel.uiState.value.config?.family ?: access?.family() ?: com.hometv.app.model.FamilyRules()
+        if (!rules.pinRequired) {
+            viewModel.setOverlay(OverlayLayer.SETTINGS)
+            return
+        }
+        val input = android.widget.EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            isSaveEnabled = false
+        }
+        android.app.AlertDialog.Builder(this).setTitle("请输入家庭 PIN").setView(input)
+            .setNegativeButton("取消", null).setPositiveButton("确定") { _, _ ->
+                val pin = input.text.toString()
+                input.text.clear()
+                lifecycleScope.launch {
+                    val ok = withContext(Dispatchers.IO) { access?.verifySettings(pin) == true }
+                    if (ok && rules == viewModel.uiState.value.config?.family && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                        viewModel.setOverlay(OverlayLayer.SETTINGS)
+                    } else android.widget.Toast.makeText(this@MainActivity, "校验失败，请检查 PIN 和网络", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }.show()
     }
 
     override fun onStart() {
@@ -285,12 +313,11 @@ class MainActivity : AppCompatActivity() {
                 channelListOverlayController.cancelPendingGestures()
                 favoritesOverlayController.cancelPendingGestures()
                 viewModel.cancelDigitInput()
-                val target = if (state.activeOverlay == OverlayLayer.SETTINGS) {
-                    OverlayLayer.NONE
+                if (state.activeOverlay == OverlayLayer.SETTINGS) {
+                    viewModel.setOverlay(OverlayLayer.NONE)
                 } else {
-                    OverlayLayer.SETTINGS
+                    openProtectedSettings(settingsAccess)
                 }
-                viewModel.setOverlay(target)
             }
             return true
         }
@@ -504,6 +531,15 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     viewModel.uiState.collect { state ->
+                        if (lastRules != state.config?.family) {
+                            if (lastRules != null) {
+                                guidePanel.close()
+                                activeSearchDialog?.dismiss()
+                                catalogDialog?.dismiss()
+                                viewModel.setOverlay(OverlayLayer.NONE)
+                            }
+                            lastRules = state.config?.family
+                        }
                         errorOverlayController.render(state)
                         channelInfoBarController.render(state)
                         mainMenuOverlayController.render(state)

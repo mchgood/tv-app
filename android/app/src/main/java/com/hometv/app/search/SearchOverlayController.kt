@@ -1,5 +1,6 @@
 package com.hometv.app.search
 
+import com.hometv.app.model.allowsText
 import com.hometv.app.model.CatalogSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +58,7 @@ class SearchOverlayController(
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
     private var searchJob: Job? = null
+    private val rules = com.hometv.app.model.FamilyRules(blockedKeywords = blockedKeywords, blockedCategories = blockedCategories)
     private var historyCollectorJob: Job? = null
     private var requestToken: Long = 0L
 
@@ -64,7 +66,7 @@ class SearchOverlayController(
         historyCollectorJob = scope.launch {
             runCatching {
                 historyStore.history.collect { list ->
-                    _uiState.update { it.copy(history = list) }
+                    _uiState.update { it.copy(history = list.filter(rules::allowsText)) }
                 }
             }
         }
@@ -237,6 +239,7 @@ class SearchOverlayController(
         recordHistory: Boolean,
     ) {
         val trimmed = keyword.trim()
+        if (!rules.allowsText(trimmed)) return clearInput()
         if (trimmed.isEmpty()) return
 
         if (recordHistory) {

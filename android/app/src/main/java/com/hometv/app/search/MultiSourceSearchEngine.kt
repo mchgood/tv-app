@@ -1,5 +1,7 @@
 package com.hometv.app.search
 
+import com.hometv.app.model.familyCategories
+import com.hometv.app.model.allowsVod
 import com.hometv.app.model.CatalogSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -312,7 +314,7 @@ class MultiSourceSearchEngine(
         if (title.isBlank()) return null
 
         val rawCategory = obj.str("type_name").ifBlank { obj.str("vod_class") }
-        if (isBlockedCategory(rawCategory, blockedCategories)) return null
+        if (!com.hometv.app.model.FamilyRules(blockedCategories = blockedCategories).allowsVod(title, obj.familyCategories())) return null
 
         val type = resolveVodType(obj.str("type").ifBlank { obj.str("vod_type") }.ifBlank { rawCategory })
         val year = parseYear(obj.str("vod_year").ifBlank { obj.str("year") })
@@ -434,7 +436,7 @@ class MultiSourceSearchEngine(
         if (title.isBlank()) return null
 
         val rawCategory = obj.str("category").ifBlank { obj.str("type_name") }
-        if (isBlockedCategory(rawCategory, blockedCategories)) return null
+        if (!com.hometv.app.model.FamilyRules(blockedCategories = blockedCategories).allowsVod(title, obj.familyCategories())) return null
 
         // 仅依据显式 type / type_name 字段判定作品类型，缺省保留 UNKNOWN 以防误合并
         val explicitTypeRaw = obj.str("type").ifBlank { obj.str("type_name") }

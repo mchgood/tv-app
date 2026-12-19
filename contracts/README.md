@@ -113,7 +113,9 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 - `defaultChannelId`：覆盖默认频道，写入时校验必须存在于该分组最终有效频道列表中；若后续全局重新发布删除了该频道，实时合并时自动安全回退到最终有效频道列表内的有效默认台。
 - `channels`：可选整表替换频道与播放源，支持公开或家庭受限线路（HTTP/HTTPS/RTSP/UDP/RTP、备用线路与可选请求头），绝不写入公开 `/config.json`。
 - `features`：部分字段覆盖 `elder`、`favoritesOnly`、`movies`、`series`、`search`，未指定项继承全局。
-- `family`：预留给 #28 的家庭限制覆盖字段（`blockedChannels`、`blockedCategories`、`blockedKeywords`、`pinRequired`、`pinHash`）；`pinHash` 仅存于服务端，绝不下发到公开 `/config.json` 或电视端 `GET /v1/config`。
+- `family`：`blockedChannels` 按频道 ID，`blockedCategories` 和 `blockedKeywords` 按影视元数据不区分大小写包含匹配。省略保留，空数组清除。管理端写入 `newPin`（4 至 8 位数字）开启或更换 PIN，`pinRequired:false` 取消保护。读仅返回规则、保护状态及可选 `hasPin`。不接受外部摘要；旧版占位摘要不可验证，升级前需由维护者在旧版清除并重新设置。
+- 已保护组 PUT、DELETE 和移出设备 PUT 均在请求体顶层传 `currentPin`。电视以同源 HTTPS 设备凭据 POST `/v1/devices/settings`，正文仅传 `currentPin`，成功返回 `{"allowed":true}`。错误或禁用 403，组内五分钟失败五次后 429。服务端随机盐 PBKDF2-SHA256 60 万次，禁止记录请求体、认证头或缓存响应。反向代理需放行该 POST。电视不保存 PIN 或摘要，离线无法解锁；独立保留最近成功获取的规则，直到下一次设备配置更新。
+
 
 `GET /v1/config` 根据已鉴权设备当前所属分组实时合并全局已发布配置与分组覆盖配置返回。未分组或新登记设备自动继承全局配置。电视端在 `DeviceAccess` 校验通过后优先应用设备合并配置，设备服务故障、未配置、超期或被禁用时独立回退公开配置，不阻塞正常直播，且不影响本机按设备保存的开机自启偏好。Nginx `/v1/` 反向代理放行 `GET`、`POST`、`PUT`、`DELETE`（其中 `/v1/admin/` 仅对可信维护网络开放）。
 

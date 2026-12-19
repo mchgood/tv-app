@@ -66,6 +66,59 @@ try {
     await page.close();
     console.log(width, "通过");
   }
+
+  // 只在独立测试卷中创建受保护分组，不输出凭据、PIN 或响应正文。
+  const login = await fetch(url + "/v1/admin/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: ADMIN_PASSWORD }),
+  });
+  assert.equal(login.status, 200);
+  const adminHeaders = {
+    ...headers,
+    Authorization: "Bearer " + (await login.json()).token,
+  };
+  const admin = async (path, method, data, expected = 200) => {
+    const result = await fetch(url + "/v1/admin/" + path, {
+      method,
+      headers: adminHeaders,
+      body: JSON.stringify(data),
+    });
+    assert.equal(result.status, expected);
+    return result;
+  };
+  const pin = String(randomBytes(4).readUInt32BE() % 100000000).padStart(8, "0");
+  const group = await admin("groups", "POST", {
+    name: "家庭限制联调",
+    overrides: { family: { newPin: pin, blockedKeywords: ["测试限制词"] } },
+  }, 201);
+  const { groupId } = await group.json();
+  const { devices } = await (await admin("devices", "GET")).json();
+  assert.equal(devices.length, 1);
+  const device = "devices/" + devices[0].deviceId;
+  const verifySettings = async (currentPin, expected) => {
+    const result = await fetch(url + "/v1/devices/settings", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ currentPin }),
+    });
+    assert.equal(result.status, expected);
+    if (expected === 200) assert.deepEqual(await result.json(), { allowed: true });
+  };
+  await admin(device, "PUT", { groupId });
+  const config = await (await fetch(url + "/v1/config", { headers })).json();
+  assert.equal(config.config.family.pinRequired, true);
+  assert.deepEqual(config.config.family.blockedKeywords, ["测试限制词"]);
+  assert(!JSON.stringify(config).includes(pin));
+  assert(!("pinHash" in config.config.family));
+  await verifySettings(pin.slice(0, 7), 403);
+  await verifySettings(pin, 200);
+  await admin(device, "PUT", { enabled: false });
+  await verifySettings(pin, 403);
+  await admin(device, "PUT", { enabled: true });
+  await verifySettings(pin, 200);
+  await admin("groups/" + groupId, "DELETE", { currentPin: pin }, 204);
+  console.log("家庭分组、设置 PIN 与设备禁用联调通过");
 } finally {
   await browser.close();
 }

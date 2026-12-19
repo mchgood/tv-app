@@ -1,5 +1,7 @@
 package com.hometv.app.movie
 
+import com.hometv.app.model.allowsVod
+
 import android.app.Dialog
 import android.graphics.Color
 import android.graphics.Typeface
@@ -33,6 +35,7 @@ import kotlinx.coroutines.withContext
 class SeriesDialog(
     private val host: ComponentActivity,
     private val sources: List<CatalogSource>,
+    private val family: com.hometv.app.model.FamilyRules = com.hometv.app.model.FamilyRules(),
 ) : Dialog(host, android.R.style.Theme_Material_NoActionBar_Fullscreen) {
 
     private fun dp(value: Int) = (value * context.resources.displayMetrics.density).toInt()
@@ -149,7 +152,7 @@ class SeriesDialog(
                 launch {
                     val items = withContext(Dispatchers.IO) {
                         try {
-                            SeriesReader.read(source)
+                            SeriesReader.read(source).filter { family.allowsVod(it.title, it.familyCategory) }
                         } catch (_: Exception) {
                             emptyList()
                         }

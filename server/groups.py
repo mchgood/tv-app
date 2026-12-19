@@ -1,5 +1,7 @@
 import copy
 import hashlib
+import secrets
+import time
 import json
 import re
 import sqlite3
@@ -106,7 +108,14 @@ class FamilyOverrides(GroupInput):
     blockedCategories: list[str] | None = Field(default=None, max_length=200)
     blockedKeywords: list[str] | None = Field(default=None, max_length=200)
     pinRequired: bool | None = None
-    pinHash: str | None = Field(default=None, max_length=256)
+    newPin: str | None = Field(default=None, pattern=r"^[0-9]{4,8}$", exclude=True, repr=False)
+
+    @field_validator("blockedChannels", "blockedCategories", "blockedKeywords")
+    @classmethod
+    def validate_terms(cls, terms):
+        if terms and any(not term or len(term) > 128 for term in terms):
+            raise ValueError("限制项不能为空或超过 128 字")
+        return terms
 
 
 class GroupOverrides(GroupInput):
@@ -132,12 +141,46 @@ class GroupOverrides(GroupInput):
         return self
 
 
+class PinInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    currentPin: str | None = Field(default=None, pattern=r"^[0-9]{4,8}$", repr=False)
+
+
+def pin_digest(pin, salt):
+    return hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, 600000).hex()
+
+
+def require_pin(db, group_id, pin):
+    if not group_id:
+        return
+    row = db.execute("SELECT overrides FROM groups WHERE groupId=?", (group_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "找不到设备分组")
+    family = json.loads(row[0]).get("family", {})
+    if not family.get("pinRequired"):
+        return
+    now = int(time.time())
+    attempts = db.execute("SELECT count(*) FROM pin_failures WHERE groupId=? AND at>?", (group_id, now-300)).fetchone()[0]
+    if attempts >= 5:
+        raise HTTPException(429, "请五分钟后再试")
+    salt, _, expected = family.get("pinHash", "").partition(":")
+    if not pin or not re.fullmatch('[0-9a-f]{32}', salt) or not secrets.compare_digest(pin_digest(pin, bytes.fromhex(salt)), expected):
+        # 校验位于任何业务写入之前，单独提交失败计数。
+        db.execute("DELETE FROM pin_failures WHERE at<=?", (now-300,))
+        db.execute("INSERT INTO pin_failures VALUES (?,?)", (group_id, now))
+        db.commit()
+        raise HTTPException(403, "家庭 PIN 校验失败")
+    db.execute("DELETE FROM pin_failures WHERE groupId=?", (group_id,))
+
+
 class GroupPayload(GroupInput):
+    currentPin: str | None = Field(default=None, pattern=r"^[0-9]{4,8}$", repr=False)
     name: str = Field(min_length=1, max_length=64)
     overrides: GroupOverrides = Field(default_factory=GroupOverrides)
 
 
 def ensure_groups_schema(db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE IF NOT EXISTS pin_failures(groupId TEXT, at INTEGER)")
     """初始化设备分组表，并为旧版 devices 表平滑补齐 groupId 列。"""
     db.execute(
         """CREATE TABLE IF NOT EXISTS groups (
@@ -172,16 +215,20 @@ def _clean_stored_overrides(
         features = overrides.features.model_dump(exclude_none=True)
         if features:
             data["features"] = features
-    if overrides.family is not None:
-        family = overrides.family.model_dump(exclude_none=True)
-        # 若调用方本次编辑未传 pinHash，则保留既有 pinHash；显式传 null 时清除
-        if (
-            previous_raw
-            and isinstance(previous_raw.get("family"), dict)
-            and "pinHash" not in overrides.family.model_fields_set
-            and previous_raw["family"].get("pinHash")
-        ):
-            family["pinHash"] = previous_raw["family"]["pinHash"]
+    old = (previous_raw or {}).get("family", {})
+    if overrides.family is None:
+        if old:
+            data["family"] = old
+    else:
+        family = {**old, **overrides.family.model_dump(exclude_none=True)}
+        if overrides.family.newPin:
+            salt = secrets.token_bytes(16)
+            family["pinHash"] = salt.hex() + ":" + pin_digest(overrides.family.newPin, salt)
+            family["pinRequired"] = True
+        elif not family.get("pinRequired"):
+            family.pop("pinHash", None)
+        elif not family.get("pinHash"):
+            raise HTTPException(422, "请先设置家庭 PIN")
         if family:
             data["family"] = family
     return data
@@ -374,6 +421,7 @@ def mount_groups(admin, transaction, read_global_config):
             previous_raw = (
                 json.loads(existing["overrides"]) if existing["overrides"] else {}
             )
+            require_pin(db, target_id, body.currentPin)
             stored = _clean_stored_overrides(body.overrides, previous_raw)
             try:
                 db.execute(
@@ -392,7 +440,7 @@ def mount_groups(admin, transaction, read_global_config):
             return serialize_group(row, count)
 
     @admin.delete("/groups/{group_id}", status_code=204)
-    def delete_group(group_id: UUID):
+    def delete_group(group_id: UUID, body: PinInput | None = None):
         target_id = str(group_id)
         with transaction() as db:
             exists = db.execute(
@@ -400,6 +448,7 @@ def mount_groups(admin, transaction, read_global_config):
             ).fetchone()
             if not exists:
                 raise HTTPException(404, "找不到设备分组")
+            require_pin(db, target_id, body.currentPin if body else None)
             # 删除分组时，组内设备自动回到全局默认组
             db.execute("UPDATE devices SET groupId=NULL WHERE groupId=?", (target_id,))
             db.execute("DELETE FROM groups WHERE groupId=?", (target_id,))
