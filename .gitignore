@@ -1,0 +1,40 @@
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# Android / Gradle
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+.cxx/
+captures/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+*.jks
+*.keystore
+android/local.properties
+
+# Python / 服务端
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.db
+*.sqlite3
+
+# Node / 管理后台
+node_modules/
+dist/
+.vite/
+
+# 日志与临时文件
+*.log
+.env
+.env.*
+!.env.example

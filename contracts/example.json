@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1, "revision": 12, "defaultChannelId": "nature",
+  "channels": [{"id":"nature","number":1,"name":"自然","group":"纪录","logo":"logo.png","lines":[{"id":"l1","url":"https://demo.invalid/nature.m3u8","priority":1}]}],
+  "epg":"https://demo.invalid/guide.xml",
+  "catalogs":[{"id":"m1","type":"cms","endpoint":"https://demo.invalid/catalog"}],
+  "playback":{"firstFrameMs":5000,"stallMs":8000,"retryMs":30000},
+  "offlineDays":30,
+  "features":{"elder":false,"favoritesOnly":false,"movies":true,"series":true,"search":true},
+  "family":{"blockedChannels":[],"blockedCategories":["成人"],"blockedKeywords":[],"pinRequired":false},
+  "update":{"mode":"recommended","versionCode":2,"apk":"https://demo.invalid/app.apk","sha256":"0000000000000000000000000000000000000000000000000000000000000000","notes":"演示配置"}
+}

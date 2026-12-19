@@ -1,0 +1,422 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: black;
+  color: #fff;
+  font:
+    32px "PingFang SC",
+    sans-serif;
+}
+main {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  transform-origin: center;
+  background: #0a1019;
+}
+#scene,
+#ui,
+.fill {
+  position: absolute;
+  inset: 0;
+}
+#scene {
+  background: center/cover;
+  transition: background-image 0.4s;
+  animation: pan 45s ease-in-out infinite alternate;
+}
+@keyframes pan {
+  to {
+    transform: scale(1.09);
+  }
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  outline: 0;
+}
+button {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  background: #ffffff10;
+  padding: 17px 25px;
+  border-radius: 15px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+}
+button.sel {
+  background: #1166dc;
+  box-shadow: 0 0 0 4px #a5d8ff;
+  transform: scale(1.025);
+  z-index: 2;
+}
+svg {
+  width: 1.12em;
+  height: 1.12em;
+  flex: none;
+}
+b {
+  font-weight: 600;
+}
+small,
+.muted {
+  font-size: 0.79em;
+  color: #cad5e6;
+}
+.sel small {
+  color: white;
+}
+.spread,
+.row,
+.head {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+.spread,
+.head {
+  justify-content: space-between;
+}
+.head {
+  margin-bottom: 40px;
+}
+.screen {
+  padding: 65px 90px;
+  background: #0b111c;
+  overflow: auto;
+}
+.brand {
+  font-size: 42px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+.brand svg {
+  color: #64aeff;
+}
+.brand small {
+  font-weight: 400;
+  font-size: 25px;
+}
+.shade {
+  background: linear-gradient(
+    #06132266,
+    transparent 25%,
+    transparent 52%,
+    #020a15ed
+  );
+  padding: 62px 80px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.logo {
+  font: bold italic 52px Arial;
+  letter-spacing: -3px;
+  text-shadow: 0 1px 8px #0006;
+}
+.logo em {
+  font: 24px sans-serif;
+  letter-spacing: 5px;
+  margin-left: 18px;
+}
+.bottom {
+  display: grid;
+  grid-template-columns: 190px 1fr 440px;
+  gap: 40px;
+  align-items: center;
+  margin-bottom: 45px;
+}
+.number {
+  font-size: 113px;
+  font-weight: 250;
+  letter-spacing: -6px;
+}
+.tag {
+  font-size: 23px;
+  border-radius: 8px;
+  padding: 5px 12px;
+  background: #2388fd;
+  color: white;
+}
+.progress {
+  height: 7px;
+  background: #ffffff47;
+  border-radius: 10px;
+  overflow: hidden;
+  margin: 19px 0 12px;
+}
+.progress div {
+  height: 100%;
+  background: #55aeff;
+}
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 62px;
+}
+h2 {
+  font-size: 42px;
+}
+.hint {
+  font-size: 25px;
+  color: #e4ebf5;
+  gap: 35px;
+}
+.hint button,
+.plain {
+  padding: 6px 8px;
+  background: transparent;
+  gap: 12px;
+}
+.side {
+  position: absolute;
+  inset: 0 auto 0 0;
+  padding: 60px;
+  width: 500px;
+  background: #081322f5;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: 25px 0 90px #0006;
+}
+.side .brand {
+  margin-bottom: 35px;
+}
+.side button {
+  width: 100%;
+  min-height: 78px;
+  background-color: #ffffff08;
+}
+.side button.sel {
+  background: #1166dc;
+}
+.side .foot {
+  margin-top: auto;
+}
+.wide {
+  width: 980px;
+}
+.columns {
+  display: grid;
+  grid-template-columns: 285px 1fr;
+  gap: 32px;
+  overflow: hidden;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  overflow: auto;
+  padding: 12px;
+  scrollbar-width: none;
+}
+.right {
+  left: auto;
+  right: 0;
+  width: 750px;
+}
+.active {
+  color: #75bcff;
+}
+.sel {
+  color: white;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 40px 30px;
+  padding: 12px;
+  margin-top: 25px;
+}
+.card {
+  padding: 0;
+  position: relative;
+  aspect-ratio: 0.72;
+  background: center/cover;
+  display: flex;
+  align-items: end;
+  overflow: hidden;
+  white-space: normal;
+}
+.card span {
+  padding: 100px 16px 24px;
+  width: 100%;
+  background: linear-gradient(transparent, #040a14ef);
+  font-size: 32px;
+  letter-spacing: 2px;
+  font-weight: 600;
+}
+.card small {
+  font-size: 21px;
+  display: block;
+  margin-top: 8px;
+  letter-spacing: 0;
+}
+.card.sel {
+  background-color: transparent;
+  box-shadow: 0 0 0 6px #459fff;
+}
+.detail {
+  background:
+    linear-gradient(90deg, #07111afc, #091524ba 42%, transparent),
+    linear-gradient(transparent 60%, #040c18ef);
+  padding: 90px;
+}
+.detail h1 {
+  margin: 140px 0 25px;
+  font-size: 92px;
+}
+.detail p {
+  width: 870px;
+  line-height: 1.7;
+  margin: 30px 0 45px;
+  color: #e7edf7;
+}
+.center {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #040912bb;
+}
+.dialog {
+  background: #121f32;
+  padding: 54px;
+  border-radius: 30px;
+  min-width: 740px;
+  max-width: 1300px;
+}
+.dialog p {
+  margin: 25px 0;
+  line-height: 1.6;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 14px;
+}
+.grid button {
+  justify-content: center;
+}
+.keys {
+  width: 640px;
+  flex: none;
+}
+.keys input {
+  width: 100%;
+  padding: 20px;
+  background: #ffffff14;
+  border-radius: 12px;
+  margin-bottom: 20px;
+}
+.search {
+  display: flex;
+  gap: 60px;
+  align-items: flex-start;
+}
+.search .cards {
+  grid-template-columns: repeat(3, 1fr);
+  flex: 1;
+  margin: 0;
+}
+.big {
+  font-size: 40px;
+}
+.big .side {
+  padding: 40px;
+}
+.big .side button {
+  padding: 12px 19px;
+}
+#toast {
+  position: absolute;
+  bottom: 145px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #071423ec;
+  padding: 16px 35px;
+  border-radius: 60px;
+  pointer-events: none;
+}
+#toast:empty {
+  display: none;
+}
+.empty {
+  margin: 80px auto;
+  text-align: center;
+  color: #bccde1;
+}
+.wrap {
+  flex-wrap: wrap;
+}
+.dim {
+  background: #09122299;
+}
+.playing {
+  background: linear-gradient(transparent 40%, #050c19ed);
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+  padding: 80px;
+}
+.screen,
+.stack {
+  scrollbar-width: none;
+}
+.feature {
+  border-radius: 20px;
+  overflow: hidden;
+  padding: 40px 48px;
+  margin: 32px 10px 22px;
+  background-position: center;
+  background-size: cover;
+  text-shadow: 0 2px 6px #0006;
+}
+.feature h2 {
+  margin: 14px 0;
+}
+.feature small {
+  color: white;
+}
+.stack button.sel {
+  transform: none;
+}
+.big .detail .row {
+  gap: 12px;
+}
+.big .detail button {
+  padding: 13px 16px;
+}
+.big .detail h1 {
+  margin-top: 80px;
+}
+.big .keys button {
+  padding: 12px 18px;
+}
+.screen > .row.wrap {
+  max-height: 240px;
+  overflow: auto;
+  padding: 9px;
+}
+.keys {
+  position: sticky;
+  top: 0;
+}
+.keys .wrap button {
+  max-width: 600px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
