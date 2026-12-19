@@ -5,8 +5,8 @@
 | 请求 | 输入 | 成功结果 |
 | --- | --- | --- |
 | GET /config.json | 可选 If-None-Match | 200 公开配置或 304 沿用缓存，不含凭据 |
-| POST /v1/devices | 本机随机生成的安装编号 installationId | deviceId、设备凭据、授权到期时间 expiresAt，重复登记同一安装应幂等 |
-| GET /v1/config | 设备凭据 | 该设备有效配置及授权期限，服务端合并全局与分组配置，未覆盖字段继承，列表整项替换 |
+| POST /v1/devices | 安装编号 installationId 和独立 Bearer 凭据 | deviceId、graceDays、expiresAt，同安装同凭据幂等 |
+| GET /v1/config | 设备凭据 | 登记响应字段及 config，当前为已发布全局配置，未发布时为空对象，分组覆盖见后续 #16 |
 | POST /v1/diagnostics | 设备凭据、已授权的诊断字段 | 202 已接收，字段限制见[诊断要求](../docs/playback.md) |
 | POST /v1/admin/releases | 管理员凭据、配置、预期 revision | 新 revision，回滚旧内容也发布新版本，版本冲突返回 409 |
 | POST /search/{session} | 同一局域网手机提交关键词 | 电视本地临时服务接收当前会话输入，成功 204，过期 410，退出页面即注销 |
@@ -32,3 +32,12 @@ update.mode 取 silent、recommended 或 required。应用校验版本、包名�
 草稿状态由 version、revision、channels、defaultChannelId 组成。前两项分别是草稿和已发布配置的版本，均从 0 开始。频道字段为 id（客户端生成的 32 位小写十六进制随机值，编辑时保留）、name（1–64 字符）、url 和 public（必须为 true）。空草稿默认频道为 null，不能发布。非空时必须引用现有频道。保存和发布均须传入读到的版本，冲突返回 409，应重新读取后再操作。无效输入返回 422，登录失效返回 401。
 
 电视只读取 `GET /config.json`。首次发布前返回 404。发布后返回 schemaVersion 1、revision、defaultChannelId、channels。按数组顺序从 1 编号，分组为“直播”，每台一条线路，线路 id 为频道 id 加 `-1`，priority 为 1。其余字段沿用 Android 默认值。Nginx 禁用条件缓存，避免同秒同长度的更新被误判为 304。发布不改变上次观看优先的规则。
+
+
+## 设备授权（#15）
+
+电视从构建时配置地址取 HTTPS 同源根路径，拒绝重定向。首次请求前在应用私有存储保存随机 UUID 和独立的 32 字节随机数，后者采用无填充 Base64URL 编码。POST /v1/devices 的 JSON 仅含 installationId。登记和读取均用 Authorization Bearer 传递同一凭据。服务端仅存摘要，不回传凭据。同一安装更换凭据返回 401。
+
+expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceDays × 86400000 计算。电视仅在成功校验 GET /v1/config 的配置后保存期限，当前时间严格小于期限方可读取。401、403 清除受限缓存，401 下次以原凭据重新登记。公开配置不参与续期。
+
+管理会话通过 GET /v1/admin/devices 读取 limit、graceDays、devices（deviceId、enabled）。PUT 同路径提交 limit（null 不限，0 至 1000000）和 graceDays（1 至 3650，默认 30）。PUT /v1/admin/devices/{deviceId} 提交布尔 enabled。策略和设备均在数据卷的 devices.db 中，禁止对外静态托管该文件。
