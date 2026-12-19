@@ -26,6 +26,12 @@
     <string name="toast_favorited">已收藏</string>
     <string name="toast_unfavorited">已取消收藏</string>
 
+    <!-- 换台信息栏文案 -->
+    <string name="info_bar_logo_content_desc">频道台标</string>
+    <string name="info_bar_next_prefix">接下来</string>
+    <string name="info_bar_next_with_time">接下来 %1$s</string>
+    <string name="info_bar_remote_hint">↑ ↓ 换台　·　确定 频道列表　·　← 主菜单</string>
+
     <!-- 主菜单与双栏频道列表 -->
     <string name="main_menu_footer_hint">→ 或返回 回到直播 · %1$s</string>
     <string name="channel_list_title">频道列表</string>

@@ -1,6 +1,7 @@
 package com.hometv.app.ui
 
 import com.hometv.app.model.Channel
+import com.hometv.app.model.ProgramGuideInfo
 import com.hometv.app.model.RemoteConfig
 import com.hometv.app.playback.LivePlaybackState
 
@@ -45,5 +46,7 @@ data class LiveUiState(
     val errorOverlay: ErrorOverlayState? = null,
     val toastMessage: String? = null,
     val digitInput: String = "",
+    val infoBarVisible: Boolean = false,
+    val currentProgramGuide: ProgramGuideInfo? = null,
     val favoriteChannelIds: Set<String> = emptySet(),
 )

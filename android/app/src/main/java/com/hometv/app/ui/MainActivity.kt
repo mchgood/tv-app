@@ -28,6 +28,7 @@ import com.hometv.app.power.PlaybackLifecycleController
 import com.hometv.app.ui.input.BackPressAction
 import com.hometv.app.ui.input.BackPressHandler
 import com.hometv.app.ui.input.CenterKeyLongPressDetector
+import com.hometv.app.ui.overlay.ChannelInfoBarController
 import com.hometv.app.ui.overlay.ChannelListOverlayController
 import com.hometv.app.ui.overlay.ErrorOverlayController
 import com.hometv.app.ui.overlay.MainMenuOverlayController
@@ -47,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var autoStartManager: AutoStartManager
     private lateinit var viewModel: LiveViewModel
     private lateinit var errorOverlayController: ErrorOverlayController
+    private lateinit var channelInfoBarController: ChannelInfoBarController
     private lateinit var mainMenuOverlayController: MainMenuOverlayController
     private lateinit var channelListOverlayController: ChannelListOverlayController
     private lateinit var settingsOverlayController: SettingsOverlayController
@@ -97,6 +99,9 @@ class MainActivity : AppCompatActivity() {
             errorBinding = binding.errorOverlayRoot,
             onRetryClick = { viewModel.onRetryPressed() },
         )
+        channelInfoBarController = ChannelInfoBarController(
+            container = binding.infoBarContainer,
+        )
         settingsOverlayController = SettingsOverlayController(
             container = binding.secondaryPanelContainer,
             onToggleAutoStart = { toggleAutoStart() },
@@ -141,6 +146,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        channelInfoBarController.clear()
         liveCenterKeyDetector.cancel()
         channelListOverlayController.cancelPendingGestures()
         playbackLifecycleController.unregister(this)
@@ -246,6 +252,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleBackPressed(state: LiveUiState) {
+        if (state.activeOverlay == OverlayLayer.NONE &&
+            state.digitInput.isEmpty() &&
+            state.infoBarVisible
+        ) {
+            backPressHandler.reset()
+            viewModel.hideInfoBar()
+            return
+        }
         when (val action = backPressHandler.onBackPressed(state.activeOverlay, state.digitInput.isNotEmpty())) {
             BackPressAction.CancelDigitInput -> viewModel.cancelDigitInput()
             is BackPressAction.CloseOverlay -> viewModel.closeOverlay()
@@ -389,6 +403,7 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     viewModel.uiState.collect { state ->
                         errorOverlayController.render(state)
+                        channelInfoBarController.render(state)
                         mainMenuOverlayController.render(state)
                         channelListOverlayController.render(state)
                         settingsOverlayController.render(
