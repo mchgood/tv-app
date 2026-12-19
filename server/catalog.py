@@ -45,6 +45,14 @@ class Channel(Input):
         return value
 
 
+class Programme(Input):
+    channelId: str
+    title: str = Field(min_length=1, max_length=96)
+    start: int = Field(ge=0, le=253402300799)
+    end: int = Field(ge=1, le=253402300799)
+    replayUrl: str | None = None
+
+
 class Playback(Input):
     firstFrameMs: int = Field(ge=1000, le=60000)
     stallMs: int = Field(ge=1000, le=60000)
@@ -53,6 +61,7 @@ class Playback(Input):
 
 class Draft(Input):
     playback: Playback | None = None
+    guide: list[Programme] = Field(default_factory=list, max_length=5000)
     version: int = Field(ge=0)
     defaultChannelId: str | None
     channels: list[Channel]
@@ -69,6 +78,17 @@ class Draft(Input):
             else self.defaultChannelId is not None
         ):
             raise ValueError("请检查默认频道和频道编号")
+        ends = {}
+        for row in sorted(self.guide, key=lambda r: r.start):
+            if (
+                row.channelId not in ids
+                or row.end <= row.start
+                or row.start < ends.get(row.channelId, 0)
+            ):
+                raise ValueError("请检查节目时段和频道")
+            ends[row.channelId] = row.end
+            if row.replayUrl is not None:
+                Channel.public_url(row.replayUrl)
         return self
 
 
@@ -115,6 +135,12 @@ class Catalog:
 
     def check_origins(self, draft, previous=None):
         approved = os.environ["PUBLIC_ORIGINS"].split(",")
+        for row in draft.guide:
+            if (
+                row.replayUrl
+                and "/".join(row.replayUrl.split("/", 3)[:3]) not in approved
+            ):
+                raise HTTPException(422, "回看来源未获准公开")
         for channel in draft.channels:
             for url in [channel.url, *channel.backups, channel.logo]:
                 if url and "/".join(url.split("/", 3)[:3]) not in approved:
@@ -155,6 +181,12 @@ class Catalog:
             previous = self.read(db)
             if previous.version != draft.version:
                 raise HTTPException(409, "草稿已变化，请刷新后重试")
+            # 老版本编辑器未发送的扩展字段继续沿用，显式空数组才清空节目单。
+            if "playback" not in draft.model_fields_set:
+                draft.playback = previous.playback
+            if "guide" not in draft.model_fields_set:
+                ids = {c.id for c in draft.channels}
+                draft.guide = [row for row in previous.guide if row.channelId in ids]
             self.check_origins(draft, previous)
             draft.version += 1
             db.execute("UPDATE draft SET body=? WHERE id=1", (draft.model_dump_json(),))
@@ -192,6 +224,10 @@ class Catalog:
                 defaultChannelId=draft.defaultChannelId,
                 channels=list(self.arranged(draft)),
             )
+            if draft.guide:
+                config["guide"] = [
+                    row.model_dump(exclude_none=True) for row in draft.guide
+                ]
             if draft.playback:
                 config["playback"] = draft.playback.model_dump()
             db.execute(

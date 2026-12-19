@@ -8,7 +8,15 @@ export interface Channel {
   logo?: string;
   backups?: string[];
 }
+export interface Programme {
+  channelId: string;
+  title: string;
+  start: number;
+  end: number;
+  replayUrl?: string | null;
+}
 export interface Draft {
+  guide?: Programme[];
   channels: Channel[];
   playback?: { firstFrameMs: number; stallMs: number; retryMs: number };
   version: number;

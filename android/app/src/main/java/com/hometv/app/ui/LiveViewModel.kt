@@ -10,6 +10,8 @@ import com.hometv.app.config.ConfigState
 import com.hometv.app.config.RefreshTrigger
 import com.hometv.app.favorites.ChannelFavoritesStore
 import com.hometv.app.favorites.InMemoryChannelFavoritesStore
+import com.hometv.app.model.Programme
+import com.hometv.app.model.PlaybackLine
 import com.hometv.app.model.Channel
 import com.hometv.app.model.PlaybackPolicy
 import com.hometv.app.model.ProgramGuideInfo
@@ -127,7 +129,8 @@ class LiveViewModel(
         scope.launch {
             playbackCoordinator.playbackState.collect { playbackState ->
                 if (playbackState is LivePlaybackState.AllLinesFailed) {
-                    triggerPlaybackErrorConfigRefreshIfAllowed(playbackState.channel.id)
+                    if (playbackState.channel.id == replayId) returnToLive()
+                    else triggerPlaybackErrorConfigRefreshIfAllowed(playbackState.channel.id)
                 }
             }
         }
@@ -393,6 +396,37 @@ class LiveViewModel(
         playbackCoordinator.release()
     }
 
+    private var replayId: String? = null
+    private var replay: Programme? = null
+
+    fun playReplay(row: Programme) {
+        val config = _uiState.value.config ?: return
+        val channel = _uiState.value.currentChannel ?: return
+        val now = clockMs() / 1000
+        if (!row.canReplay(now) || row !in config.schedule.today(channel.id, now)) return
+        pendingSwitchJob?.cancel()
+        digitInputBuffer.clear()
+        hideInfoBar()
+        replay = row
+        val id = "replay:" + channel.id
+        replayId = id
+        playbackCoordinator.playChannel(
+            channel.copy(id = id, lines = listOf(PlaybackLine(id, requireNotNull(row.replayUrl)))),
+            config.playback,
+        )
+        showToast("正在回看 · ${row.title}　返回键恢复直播")
+    }
+
+    fun returnToLive(): Boolean {
+        if (replay == null) return false
+        val config = lastAppliedConfig ?: return false
+        val target = config.channels.firstOrNull { it.id == _selectedChannel.value?.id }
+            ?: config.findDefaultChannel() ?: return false
+        showToast(null)
+        playChannel(target)
+        return true
+    }
+
     private suspend fun handleConfigReady(newConfig: RemoteConfig) {
         if (!initialPlaybackTriggered) {
             val target = resolveInitialChannel(newConfig)
@@ -416,6 +450,11 @@ class LiveViewModel(
             newConfig.channels.firstOrNull { it.id == pendingSelected.id }?.let { updated ->
                 _selectedChannel.value = updated
             }
+        }
+
+        replay?.let { row ->
+            if (row !in newConfig.schedule.today(row.channelId, clockMs() / 1000)) returnToLive()
+            return
         }
 
         when (val playbackState = playbackCoordinator.playbackState.value) {
@@ -568,6 +607,9 @@ class LiveViewModel(
     }
 
     private fun commitChannelPlayback(channel: Channel) {
+        if (replay != null) showToast(null)
+        replay = null
+        replayId = null
         val currentPlayback = playbackCoordinator.playbackState.value
         val alreadyPlayingTarget =
             currentPlayback is LivePlaybackState.Playing && currentPlayback.channel.id == channel.id
@@ -649,6 +691,7 @@ class LiveViewModel(
             infoBarTimerVisible && channel != null && effectiveOverlay == OverlayLayer.NONE
         val programGuide = channel?.let { targetChannel ->
             runCatching { programGuideProvider?.invoke(targetChannel) }.getOrNull()
+                ?: config?.schedule?.info(targetChannel.id, clockMs() / 1000)
         }
 
         return LiveUiState(

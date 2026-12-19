@@ -60,6 +60,52 @@ class MainActivityNavigationTest {
     }
 
     @Test
+    fun `右键查看已播节目确认回看返回直播`() {
+        val now = System.currentTimeMillis() / 1000
+        val guide = """
+            "guide":[
+              {"channelId":"nature","title":"早间","start":${now - 60},"end":$now,
+               "replayUrl":"https://demo.invalid/replay.m3u8"},
+              {"channelId":"nature","title":"当前","start":$now,"end":${now + 3600},
+               "replayUrl":"https://demo.invalid/future.m3u8"}
+            ],
+        """
+        server.enqueue(MockResponse().setBody(fourChannelConfig("nature").replaceFirst("{", "{$guide")))
+        val player = FakeLivePlayer()
+        installTestContainer(player, InMemoryChannelMemoryStore())
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val loop = shadowOf(activity.mainLooper)
+        loop.idle()
+        player.emitPlayingForLatest()
+        loop.idle()
+        fun press(key: Int) {
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            loop.idle()
+        }
+        val live = player.playedRequests.single().url
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(1, player.playedRequests.size)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals("https://demo.invalid/replay.m3u8", player.playedRequests.last().url)
+        player.emitPlayingForLatest()
+        loop.idle()
+        press(KeyEvent.KEYCODE_BACK)
+        assertEquals(live, player.playedRequests.last().url)
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        press(KeyEvent.KEYCODE_DPAD_UP)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
+        player.emitErrorForLatest()
+        loop.idle()
+        assertEquals(5, player.playedRequests.size)
+        assertEquals(live, player.playedRequests.last().url)
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun `全屏按左键呼出左侧主菜单，展示固定7项且直播不中断，支持上下移动、点击与右键或返回关闭`() {
         server.enqueue(MockResponse().setResponseCode(200).setBody(fourChannelConfig("nature")))
         val fakePlayer = FakeLivePlayer()

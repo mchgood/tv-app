@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import GuideEditor from "./GuideEditor.vue";
+import type { Programme } from "./api";
 import DevicePanel from "./DevicePanel.vue";
 import { ref } from "vue";
 import {
@@ -19,6 +21,22 @@ import {
   type Draft,
   type Channel,
 } from "./api";
+const guideEditor = ref<InstanceType<typeof GuideEditor>>();
+const guideChannel = ref("");
+function saveGuide(rows: Programme[]) {
+  run(async () => {
+    const { revision, ...draft } = state.value!;
+    const guide = [
+      ...(draft.guide ?? []).filter(
+        (row) => row.channelId !== guideChannel.value,
+      ),
+      ...rows,
+    ];
+    state.value = await request<Draft>("channels", "PUT", { ...draft, guide });
+    guideEditor.value?.close();
+    ElMessage.success("节目单已保存，发布后电视生效");
+  });
+}
 const password = ref(""),
   busy = ref(false),
   state = ref<Draft>(),
@@ -115,6 +133,9 @@ async function save(
     channels,
     playback,
     defaultChannelId,
+    guide: state.value!.guide?.filter((row) =>
+      channels.some((c) => c.id === row.channelId),
+    ),
     version: state.value!.version,
   });
   editing.value = false;
@@ -285,6 +306,16 @@ function publish() {
               @click="run(() => save(state!.channels, c.id))"
               >设为默认</el-button
             >
+            <el-button
+              :disabled="busy"
+              link
+              type="primary"
+              @click="
+                guideChannel = c.id;
+                guideEditor?.open(c, state.guide);
+              "
+              >节目单</el-button
+            >
             <el-button :disabled="busy" link type="primary" @click="edit(c)"
               >编辑</el-button
             ><el-button :disabled="busy" link type="danger" @click="remove(c)"
@@ -298,6 +329,7 @@ function publish() {
       </p>
       <DevicePanel @expired="state = undefined" />
     </main>
+    <GuideEditor ref="guideEditor" :busy="busy" @save="saveGuide" />
     <el-dialog
       v-model="editing"
       :title="
