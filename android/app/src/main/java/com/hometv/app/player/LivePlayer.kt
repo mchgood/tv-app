@@ -1,0 +1,73 @@
+package com.hometv.app.player
+
+import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * 协议提示（供票据 07 多协议扩展复用）。
+ */
+enum class ProtocolHint {
+    AUTO,
+    HLS,
+    HTTP_FLV,
+    MPEG_TS,
+    RTSP,
+    UDP_RTP,
+    PROGRESSIVE,
+}
+
+/**
+ * 播放请求对象：严格脱敏 toString()，防止播放地址与请求头凭据泄露至日志或诊断报告。
+ */
+data class PlaybackRequest(
+    val requestId: Long,
+    val channelId: String,
+    val lineId: String,
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val protocolHint: ProtocolHint = ProtocolHint.AUTO,
+) {
+    override fun toString(): String =
+        "PlaybackRequest(requestId=$requestId, channelId=$channelId, lineId=$lineId, protocolHint=$protocolHint, headerKeys=${headers.keys})"
+}
+
+enum class PlayerErrorType {
+    NETWORK,
+    DECODER,
+    SOURCE,
+    TIMEOUT,
+    UNKNOWN,
+}
+
+sealed interface PlayerEvent {
+    data object Idle : PlayerEvent
+    data class Loading(val requestId: Long) : PlayerEvent
+    data class Buffering(val requestId: Long) : PlayerEvent
+    data class FirstFrameRendered(val requestId: Long) : PlayerEvent
+    data class Playing(val requestId: Long) : PlayerEvent
+    data class Error(
+        val requestId: Long,
+        val errorType: PlayerErrorType,
+        val safeCode: String,
+    ) : PlayerEvent
+
+    data object Stopped : PlayerEvent
+}
+
+/**
+ * 可替换直播播放内核接口（票据 01 冻结契约）。
+ * 默认由 Media3 ExoPlayer 实现；未来若老旧电视真机需切换 VLC，仅需新增实现类。
+ */
+interface LivePlayer {
+    val events: StateFlow<PlayerEvent>
+
+    fun attachSurface(playerView: PlayerView)
+
+    fun detachSurface()
+
+    fun play(request: PlaybackRequest)
+
+    fun stop()
+
+    fun release()
+}

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 字体尺寸（960x540dp TV 基准，三米外清晰可读） -->
+    <dimen name="text_body">18sp</dimen>
+    <dimen name="text_body_elder">22sp</dimen>
+    <dimen name="text_channel_number">56sp</dimen>
+    <dimen name="text_program_title">31sp</dimen>
+    <dimen name="text_panel_title">22sp</dimen>
+    <dimen name="text_brand_title">22sp</dimen>
+    <dimen name="text_brand_sub">13sp</dimen>
+    <dimen name="text_secondary">15sp</dimen>
+    <dimen name="text_hint">14sp</dimen>
+    <dimen name="text_tag">12sp</dimen>
+
+    <!-- 布局与组件尺寸 -->
+    <dimen name="button_padding_v">10dp</dimen>
+    <dimen name="button_padding_h">18dp</dimen>
+    <dimen name="button_radius">8dp</dimen>
+    <dimen name="button_min_height">46dp</dimen>
+    <dimen name="focus_stroke_width">2dp</dimen>
+    <dimen name="dialog_radius">15dp</dimen>
+    <dimen name="dialog_padding">28dp</dimen>
+    <dimen name="dialog_min_width">380dp</dimen>
+    <dimen name="dialog_max_width">640dp</dimen>
+    <dimen name="side_panel_width">250dp</dimen>
+    <dimen name="channel_list_width">490dp</dimen>
+    <dimen name="brand_icon_size">28dp</dimen>
+    <dimen name="toast_bottom_margin">72dp</dimen>
+</resources>
