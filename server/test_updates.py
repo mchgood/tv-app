@@ -37,3 +37,9 @@ def test_publish_update(client):
     assert client.post(endpoint, data=data, files=files).status_code == 409
     data.update(versionCode=4, mode="silent")
     assert client.post(endpoint, data=data, files=files).json()["mode"] == "silent"
+
+
+def test_update_validation_message(client):
+    response = login(client).post("/v1/admin/updates", data={"versionCode": -1})
+    assert response.status_code == 422
+    assert "应用" in response.json()["message"]
