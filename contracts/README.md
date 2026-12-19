@@ -74,3 +74,11 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 - POST `/refresh` 立即刷新所有已启用来源，返回最新状态。每个来源独立提交，失败保留旧草稿。格式错误或未批准返回 422，下载异常和超时分别为 502、504，批量刷新时在各自 error 中展示原因。
 
 支持 UTF-8 扩展 M3U（EXTINF、group-title、tvg-logo）、TXT（分类名,#genre# 和频道名,地址，多线路用 # 分隔）、JSON 数组或 channels 数组（每项含 name、url 或 urls 数组，可选 group 和 logo）。全半角、大小写、空白、下划线和短横线差异按同名合并，采用首个名称和首个非空台标，线路按出现顺序去重。已有编排优先，新频道追加。定时刷新以来源和标准化名称关联原频道编号，人工改过的整组线路保留，已删除频道不自动重建。上游缺少的频道保留供人工处理。所有线路和台标仍需通过 PUBLIC_ORIGINS 检查。电视端协议不变。
+
+## 影视分类、筛选与排序元数据（#20）
+
+在 #18 片库协议基础上，电视端可选解析以下用于海报墙筛选与排序的字段（缺失或格式异常时安全降级，不影响片单展示与播放）：
+
+- **苹果 CMS（`type: "cms"`）**：类型优先读取 `vod_class`（按常见分隔符拆分为多标签），缺失时回退 `type_name`；地区读取 `vod_area`；年份读取 `vod_year`（提取 1900–2100 有效四位年份）；更新时间优先读取 `vod_time`，缺失时回退 `vod_time_add`（兼容标准日期时间与秒/毫秒 Unix 时间戳）；热度优先读取 `vod_hits`（及周/月/日点击），缺失时回退 `vod_score`/`vod_douban_score`。
+- **自定义 JSON（`type: "json"`）**：电影读取 `movies`，电视剧读取 `series`（或 `items`）。类型兼容 `categories`/`genres`/`category`/`genre`/`type`（数组或分隔字符串）；地区兼容 `area`/`region`；年份读取 `year`；更新时间兼容 `updatedAt`/`updated_at`/`updateTime`/`time`；热度兼容 `popularity`/`hits`/`hot`/`score`/`rating`。
+- 筛选选项由当前已加载片库动态汇总去重后排序（年份新到旧，类型与地区确定性排序）；排序支持**最近更新**与**热度**两种稳定模式，筛选无匹配时保留筛选栏焦点并可一键重置。
