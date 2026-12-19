@@ -12,6 +12,7 @@ import com.hometv.app.model.Channel
 import com.hometv.app.model.RemoteConfig
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.playback.LivePlaybackState
+import com.hometv.app.ui.overlay.MainMenuItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -172,6 +173,98 @@ class LiveViewModel(
         pendingSwitchJob = null
         _selectedChannel.value = channel
         commitChannelPlayback(channel)
+    }
+
+    /**
+     * 全屏按左键打开左侧主菜单（不中断当前直播）。
+     */
+    fun openMainMenu() {
+        if (_uiState.value.errorOverlay != null) return
+        digitInputBuffer.clear()
+        _activeNonErrorOverlay.value = OverlayLayer.MAIN_MENU
+    }
+
+    /**
+     * 全屏短按确定键打开双栏频道列表（不中断当前直播）。
+     */
+    fun openChannelList() {
+        if (_uiState.value.errorOverlay != null) return
+        val channels = _uiState.value.config?.channels.orEmpty()
+        if (channels.isEmpty()) return
+        digitInputBuffer.clear()
+        _activeNonErrorOverlay.value = OverlayLayer.CHANNEL_LIST
+    }
+
+    /**
+     * 关闭当前导航浮层回到全屏直播（不中断当前直播）。
+     */
+    fun closeOverlay() {
+        _activeNonErrorOverlay.value = OverlayLayer.NONE
+    }
+
+    /**
+     * 从双栏频道列表选择频道：
+     * - 若选中当前正在播放的频道，仅关闭浮层回到直播，不重复重载播放器；
+     * - 若选中新频道，立即切台、持久化频道记忆并关闭浮层。
+     */
+    fun selectChannelFromList(channel: Channel) {
+        closeOverlay()
+        val currentPlayback = playbackCoordinator.playbackState.value
+        val alreadyActiveTarget = when (currentPlayback) {
+            is LivePlaybackState.Playing -> currentPlayback.channel.id == channel.id
+            is LivePlaybackState.Connecting -> currentPlayback.channel.id == channel.id
+            is LivePlaybackState.SwitchingLine -> currentPlayback.channel.id == channel.id
+            else -> false
+        }
+        if (alreadyActiveTarget) {
+            digitInputBuffer.clear()
+            pendingSwitchJob?.cancel()
+            pendingSwitchJob = null
+            _selectedChannel.value = channel
+            return
+        }
+        playChannel(channel)
+    }
+
+    /**
+     * 主菜单 7 项点击分发：
+     * - 电视直播：关闭主菜单回到直播；
+     * - 我的收藏 / 设置：优先调用票据 04/09 注入的回调，未接入时友好提示且不中断直播；
+     * - 电影 / 电视剧 / 搜索 / 观看历史：P2 阶段给出友好中文提示，不中断直播。
+     */
+    fun onMainMenuItemSelected(
+        item: MainMenuItem,
+        onOpenFavorites: (() -> Unit)? = null,
+        onOpenSettings: (() -> Unit)? = null,
+    ) {
+        when (item) {
+            MainMenuItem.LIVE_TV -> closeOverlay()
+            MainMenuItem.MOVIES,
+            MainMenuItem.SERIES,
+            MainMenuItem.SEARCH -> {
+                showToast(VOD_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
+            }
+
+            MainMenuItem.FAVORITES -> {
+                if (onOpenFavorites != null) {
+                    onOpenFavorites()
+                } else {
+                    showToast(FAVORITES_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
+                }
+            }
+
+            MainMenuItem.HISTORY -> {
+                showToast(NO_HISTORY_MESSAGE, autoDismissMs = toastDurationMs)
+            }
+
+            MainMenuItem.SETTINGS -> {
+                if (onOpenSettings != null) {
+                    onOpenSettings()
+                } else {
+                    showToast(SETTINGS_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
+                }
+            }
+        }
     }
 
     fun setOverlay(layer: OverlayLayer) {
@@ -464,5 +557,10 @@ class LiveViewModel(
         const val DEFAULT_TOAST_DURATION_MS = 1_800L
 
         const val CHANNEL_NOT_FOUND_MESSAGE = "没有这个频道"
+        const val VOD_COMING_SOON_MESSAGE = "点播功能即将上线"
+        const val NO_HISTORY_MESSAGE = "暂无观看历史"
+        const val FAVORITES_COMING_SOON_MESSAGE = "收藏功能即将上线"
+        const val SETTINGS_COMING_SOON_MESSAGE = "设置功能即将上线"
+        const val NO_PROGRAM_GUIDE_MESSAGE = "暂无节目单"
     }
 }

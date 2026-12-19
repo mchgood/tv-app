@@ -1,6 +1,7 @@
 package com.hometv.app.ui
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -16,14 +17,20 @@ import com.hometv.app.config.FileConfigCacheStore
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.RemoteConfigValidator
 import com.hometv.app.databinding.ActivityMainBinding
+import com.hometv.app.model.Channel
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.player.LivePlayer
+import com.hometv.app.ui.input.BackPressAction
+import com.hometv.app.ui.input.BackPressHandler
+import com.hometv.app.ui.input.CenterKeyLongPressDetector
+import com.hometv.app.ui.overlay.ChannelListOverlayController
 import com.hometv.app.ui.overlay.ErrorOverlayController
+import com.hometv.app.ui.overlay.MainMenuOverlayController
 import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * 电视端全屏直播主宿主 Activity（薄宿主，具体浮层与交互由独立 Controller/Dispatcher 承接）。
+ * 电视端全屏直播主宿主 Activity（薄宿主，具体浮层与交互由独立 Controller/Handler 承接）。
  */
 class MainActivity : AppCompatActivity() {
 
@@ -32,6 +39,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playbackCoordinator: LivePlaybackCoordinator
     private lateinit var viewModel: LiveViewModel
     private lateinit var errorOverlayController: ErrorOverlayController
+    private lateinit var mainMenuOverlayController: MainMenuOverlayController
+    private lateinit var channelListOverlayController: ChannelListOverlayController
+    private lateinit var liveCenterKeyDetector: CenterKeyLongPressDetector
+    private lateinit var backPressHandler: BackPressHandler
+    private var consumeCenterUpFromOverlay: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,11 +68,36 @@ class MainActivity : AppCompatActivity() {
             channelMemoryStore = container.channelMemoryStore,
         )
 
+        liveCenterKeyDetector = CenterKeyLongPressDetector(scope = lifecycleScope)
+        backPressHandler = BackPressHandler(
+            clockMs = { SystemClock.elapsedRealtime() },
+        )
+
         errorOverlayController = ErrorOverlayController(
             loadingOverlay = binding.loadingOverlay,
             loadingMessageView = binding.loadingMessage,
             errorBinding = binding.errorOverlayRoot,
             onRetryClick = { viewModel.onRetryPressed() },
+        )
+
+        mainMenuOverlayController = MainMenuOverlayController(
+            container = binding.mainMenuContainer,
+            onItemSelected = { item ->
+                viewModel.onMainMenuItemSelected(
+                    item = item,
+                    onOpenFavorites = null, // 预留供票据 04 接入我的收藏页
+                    onOpenSettings = null, // 预留供票据 09 接入设置页
+                )
+            },
+            onDismiss = { viewModel.closeOverlay() },
+        )
+
+        channelListOverlayController = ChannelListOverlayController(
+            container = binding.channelListContainer,
+            scope = lifecycleScope,
+            onChannelSelected = { channel -> viewModel.selectChannelFromList(channel) },
+            onDismiss = { viewModel.closeOverlay() },
+            onChannelLongPress = { channel -> onChannelLongPressed(channel) },
         )
 
         observeUiState()
@@ -73,11 +110,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        consumeCenterUpFromOverlay = false
+        liveCenterKeyDetector.cancel()
+        channelListOverlayController.cancelPendingGestures()
         viewModel.onHostStop()
         super.onStop()
     }
 
     override fun onDestroy() {
+        liveCenterKeyDetector.cancel()
+        channelListOverlayController.cancelPendingGestures()
         livePlayer.detachSurface()
         playbackCoordinator.release()
         super.onDestroy()
@@ -87,40 +129,138 @@ class MainActivity : AppCompatActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             applyImmersiveFullscreen()
+        } else {
+            liveCenterKeyDetector.cancel()
+            channelListOverlayController.cancelPendingGestures()
         }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            if (handleKeyDown(event)) {
-                return true
-            }
-        }
-        return super.dispatchKeyEvent(event)
-    }
-
-    private fun handleKeyDown(event: KeyEvent): Boolean {
         val state = viewModel.uiState.value
         val keyCode = event.keyCode
 
-        if (keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0) {
-            if (viewModel.cancelDigitInput()) {
+        // 1. 返回键分层处理（数字输入取消 -> 关浮层回直播 -> 全屏 2000ms 双击退出）
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                liveCenterKeyDetector.cancel()
+                channelListOverlayController.cancelPendingGestures()
+                handleBackPressed(state)
+            }
+            return true
+        }
+
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            backPressHandler.reset()
+        }
+
+        if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
+            event.action == KeyEvent.ACTION_UP &&
+            consumeCenterUpFromOverlay
+        ) {
+            consumeCenterUpFromOverlay = false
+            return true
+        }
+
+        // 2. 导航浮层按键分发（打开期间不穿透触发底层全屏换台）
+        if (state.activeOverlay == OverlayLayer.MAIN_MENU) {
+            if (mainMenuOverlayController.dispatchKeyEvent(event)) {
+                if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
+                    event.action == KeyEvent.ACTION_DOWN
+                ) {
+                    consumeCenterUpFromOverlay = true
+                }
+                return true
+            }
+            if (isNavigationOrLiveControlKey(keyCode)) {
                 return true
             }
         }
 
+        if (state.activeOverlay == OverlayLayer.CHANNEL_LIST) {
+            if (channelListOverlayController.dispatchKeyEvent(event)) {
+                return true
+            }
+            if (isNavigationOrLiveControlKey(keyCode)) {
+                return true
+            }
+        }
+
+        // 3. 全屏直播与故障浮层按键处理
+        if (handleLiveOrErrorKeyEvent(event, state)) {
+            return true
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleBackPressed(state: LiveUiState) {
+        when (val action = backPressHandler.onBackPressed(state.activeOverlay, state.digitInput.isNotEmpty())) {
+            BackPressAction.CancelDigitInput -> viewModel.cancelDigitInput()
+            is BackPressAction.CloseOverlay -> viewModel.closeOverlay()
+            is BackPressAction.ShowExitHint -> {
+                viewModel.showToast(
+                    message = action.message,
+                    autoDismissMs = BackPressHandler.DEFAULT_EXIT_WINDOW_MS,
+                )
+            }
+
+            BackPressAction.ExitApp -> finish()
+        }
+    }
+
+    private fun handleLiveOrErrorKeyEvent(event: KeyEvent, state: LiveUiState): Boolean {
+        val keyCode = event.keyCode
+
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
             if (state.digitInput.isNotEmpty()) {
-                if (event.repeatCount == 0) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     viewModel.confirmDigitInput()
                 }
                 return true
             }
             if (errorOverlayController.isErrorVisible()) {
-                if (event.repeatCount == 0) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     viewModel.onRetryPressed()
                 }
                 return true
+            }
+            if (state.activeOverlay == OverlayLayer.NONE) {
+                return when (event.action) {
+                    KeyEvent.ACTION_DOWN -> liveCenterKeyDetector.onKeyDown(event.repeatCount) {
+                        onLiveCenterLongPressed()
+                    }
+
+                    KeyEvent.ACTION_UP -> liveCenterKeyDetector.onKeyUp {
+                        viewModel.openChannelList()
+                    }
+
+                    else -> false
+                }
+            }
+        }
+
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            return false
+        }
+
+        if (state.activeOverlay == OverlayLayer.NONE) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (event.repeatCount == 0) {
+                        viewModel.openMainMenu()
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.repeatCount == 0) {
+                        viewModel.showToast(
+                            LiveViewModel.NO_PROGRAM_GUIDE_MESSAGE,
+                            autoDismissMs = LiveViewModel.DEFAULT_TOAST_DURATION_MS,
+                        )
+                    }
+                    return true
+                }
             }
         }
 
@@ -153,6 +293,34 @@ class MainActivity : AppCompatActivity() {
         return false
     }
 
+    /**
+     * 全屏长按确定键扩展点（650ms）：预留供票据 04 接入切换当前频道收藏。
+     */
+    private fun onLiveCenterLongPressed() {
+        // 票据 04 将在此调用 FavoriteRepository 切换当前频道收藏
+    }
+
+    /**
+     * 双栏频道列表右栏长按确定键扩展点（650ms）：预留供票据 04 接入切换焦点频道收藏。
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun onChannelLongPressed(channel: Channel) {
+        // 票据 04 将在此调用 FavoriteRepository 切换指定频道收藏
+    }
+
+    private fun isNavigationOrLiveControlKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_UP,
+        KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT,
+        KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER,
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_CHANNEL_UP,
+        KeyEvent.KEYCODE_CHANNEL_DOWN -> true
+
+        else -> mapKeyCodeToDigit(keyCode) != null
+    }
+
     private fun canSwitchChannelInOverlay(state: LiveUiState): Boolean =
         state.activeOverlay == OverlayLayer.NONE ||
             (state.activeOverlay == OverlayLayer.ERROR && state.errorOverlay is ErrorOverlayState.ChannelPlaybackFailed)
@@ -168,6 +336,8 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.uiState.collect { state ->
                     errorOverlayController.render(state)
+                    mainMenuOverlayController.render(state)
+                    channelListOverlayController.render(state)
                     renderDigitInput(state.digitInput)
                     renderToast(state.toastMessage)
                 }
