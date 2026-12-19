@@ -82,6 +82,27 @@ export interface Draft {
   revision: number;
   defaultChannelId: string | null;
 }
+export interface DiagnosticEvent {
+  id: number;
+  deviceId: string;
+  deviceModel: string;
+  androidVersion: string;
+  appVersion: string;
+  configRevision: number | null;
+  configRefreshedAtMs: number | null;
+  failureReason: string;
+  lineId: string | null;
+  decoderError: string | null;
+  firstFrameMs: number | null;
+  stallCount: number;
+  occurredAtMs: number;
+  receivedAtMs: number;
+}
+export interface DiagnosticsResponse {
+  events: DiagnosticEvent[];
+  limit: number;
+  maxStored: number;
+}
 export interface GroupChannel {
   id: string;
   name: string;

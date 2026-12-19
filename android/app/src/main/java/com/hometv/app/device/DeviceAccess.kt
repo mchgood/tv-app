@@ -5,6 +5,7 @@ import android.util.Base64
 import com.hometv.app.config.ConfigValidationResult
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.RemoteConfigValidator
+import com.hometv.app.diagnostics.DiagnosticsCredentials
 import com.hometv.app.model.RemoteConfig
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -33,6 +34,19 @@ class DeviceAccess(
     private val changes = MutableStateFlow(0L)
 
     fun deviceLabel(): String? = prefs.getString("deviceId", null)?.takeLast(8)
+
+    /** 提供同源 HTTPS 诊断上报所需的匿名设备编号与凭据，未登记时返回 null。 */
+    fun diagnosticsCredentials(): DiagnosticsCredentials? {
+        if (!origin.isHttps && origin.host !in setOf("localhost", "127.0.0.1")) return null
+        val deviceId = prefs.getString("deviceId", null)?.takeIf { it.isNotBlank() } ?: return null
+        val token = prefs.getString("key", null)?.takeIf { it.isNotBlank() } ?: return null
+        val endpoint = origin.resolve("/v1/diagnostics") ?: return null
+        return DiagnosticsCredentials(
+            endpointUrl = endpoint,
+            deviceId = deviceId,
+            bearerToken = token,
+        )
+    }
 
     /** 受限会话以 collectLatest 消费，禁用或到期时取消上一会话。 */
     @OptIn(ExperimentalCoroutinesApi::class)

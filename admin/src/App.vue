@@ -6,6 +6,7 @@ import Subscriptions from "./Subscriptions.vue";
 import HealthPanel from "./HealthPanel.vue";
 import type { DeviceGroup, Programme } from "./api";
 import DevicePanel from "./DevicePanel.vue";
+import DiagnosticsPanel from "./DiagnosticsPanel.vue";
 import GroupsPanel from "./GroupsPanel.vue";
 import { ref } from "vue";
 import {
@@ -48,7 +49,8 @@ function saveGuide(rows: Programme[]) {
 const password = ref(""),
   busy = ref(false),
   state = ref<Draft>(),
-  editing = ref(false);
+  editing = ref(false),
+  activeTab = ref<"live" | "diagnostics">("live");
 const blank = (): Channel => ({
   name: "",
   url: "",
@@ -111,6 +113,7 @@ async function run(action: () => Promise<void>) {
     if (!authenticated()) {
       state.value = undefined;
       editing.value = false;
+      activeTab.value = "live";
       form.value = blank();
     }
     busy.value = false;
@@ -223,10 +226,31 @@ function publish() {
   </form>
   <template v-else>
     <aside>
-      <strong><Monitor width="28" />家视</strong><span>直播管理</span
-      ><el-button link @click="run(logout)">退出</el-button>
+      <strong><Monitor width="28" />家视</strong>
+      <nav class="aside-nav">
+        <button
+          type="button"
+          :class="{ active: activeTab === 'live' }"
+          @click="activeTab = 'live'"
+        >
+          直播管理
+        </button>
+        <button
+          type="button"
+          :class="{ active: activeTab === 'diagnostics' }"
+          @click="activeTab = 'diagnostics'"
+        >
+          诊断中心
+        </button>
+      </nav>
+      <el-button link @click="run(logout)">退出</el-button>
     </aside>
     <main>
+      <DiagnosticsPanel
+        v-if="activeTab === 'diagnostics'"
+        @expired="state = undefined"
+      />
+      <template v-else>
       <header>
         <div>
           <h1>直播频道</h1>
@@ -373,6 +397,7 @@ function publish() {
         @expired="state = undefined"
         @moved="groupsPanel?.reload()"
       />
+      </template>
     </main>
     <GuideEditor ref="guideEditor" :busy="busy" @save="saveGuide" />
     <el-dialog
@@ -480,10 +505,24 @@ article > div {
 aside strong {
   font-size: 23px;
 }
-aside span {
-  background: #234674;
+.aside-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.aside-nav button {
+  border: 0;
+  background: transparent;
+  color: #c5d4ea;
   padding: 12px;
   border-radius: 8px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.aside-nav button.active {
+  background: #234674;
+  color: white;
 }
 aside .el-button {
   margin-top: auto;
@@ -534,13 +573,20 @@ mark {
   aside {
     position: static;
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     width: 100%;
-    padding: 12px 16px;
-    gap: 12px;
+    padding: 12px 14px;
+    gap: 8px 12px;
   }
-  aside span {
-    padding: 6px;
+  .aside-nav {
+    flex-direction: row;
+    gap: 6px;
+  }
+  .aside-nav button {
+    padding: 6px 10px;
+    font-size: 14px;
+    white-space: nowrap;
   }
   aside .el-button {
     margin: 0 0 0 auto;

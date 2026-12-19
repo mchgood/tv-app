@@ -13,6 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, SecretStr
 
 from devices import mount_devices
+from diagnostics import mount_diagnostics
 from catalog import Catalog, Draft, Release
 from movies import register_movies
 from updates import register_updates
@@ -80,6 +81,8 @@ def create_app(
             return await error(request, HTTPException(422, "请检查应用版本号、名称、更新说明和安装包"))
         if request.url.path.startswith(("/v1/devices", "/v1/admin/devices")):
             return await error(request, HTTPException(422, "请检查设备编号、上限及宽限期"))
+        if request.url.path.startswith(("/v1/diagnostics", "/v1/admin/diagnostics")):
+            return await error(request, HTTPException(422, "诊断字段不符合白名单规范"))
         if request.url.path.startswith("/v1/admin/health"):
             return await error(request, HTTPException(422, "请检查健康检测参数"))
         return await error(request, HTTPException(422, "请检查频道信息及公开播放地址"))
@@ -134,10 +137,12 @@ def create_app(
     def rollback(revision: int, body: Release):
         return catalog.publish(body, restore=revision)
 
-    register_updates(app, protected, Path(os.environ["HOMETV_DATA"]) / "updates")
+    data_dir = Path(os.environ["HOMETV_DATA"])
+    register_updates(app, protected, data_dir / "updates")
     protected.include_router(feeds.router)
     protected.include_router(monitor.router)
-    mount_devices(app, protected, Path(os.environ["HOMETV_DATA"]))
+    mount_devices(app, protected, data_dir)
+    mount_diagnostics(app, protected, data_dir)
     api.include_router(protected)
     app.include_router(api)
     return app

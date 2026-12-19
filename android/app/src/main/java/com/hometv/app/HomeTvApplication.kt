@@ -1,7 +1,14 @@
 package com.hometv.app
 
 import android.app.Application
+import android.os.Build
+import com.hometv.app.config.ConfigState
 import com.hometv.app.device.DeviceAccess
+import com.hometv.app.diagnostics.DataStoreDiagnosticsConsentStore
+import com.hometv.app.diagnostics.DiagnosticContext
+import com.hometv.app.diagnostics.DiagnosticsConsentStore
+import com.hometv.app.diagnostics.DiagnosticsReporter
+import com.hometv.app.diagnostics.PlaybackDiagnosticsReporter
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.hometv.app.channel.ChannelMemoryStore
 import com.hometv.app.channel.DataStoreChannelMemoryStore
@@ -52,6 +59,8 @@ class AppContainer(
     val deviceAccess: DeviceAccess? = null,
     val lineHistoryStore: LineHistoryStore = InMemoryLineHistoryStore(),
     val searchHistoryStore: SearchHistoryStore = InMemorySearchHistoryStore(),
+    val diagnosticsConsentStore: DiagnosticsConsentStore? = null,
+    val diagnosticsReporter: PlaybackDiagnosticsReporter? = null,
 )
 
 class HomeTvApplication : Application() {
@@ -90,6 +99,30 @@ class HomeTvApplication : Application() {
         )
         val lineHistoryStore = DataStoreLineHistoryStore(this)
         val searchHistoryStore = DataStoreSearchHistoryStore(this)
+        val diagnosticsConsentStore = DataStoreDiagnosticsConsentStore.create(this)
+        // 仅信任构建注入的服务域名，不允许调试 Intent 改写凭据目的地。
+        val deviceAccess = BuildConfig.DEFAULT_CONFIG_URL.toHttpUrlOrNull()
+            ?.takeIf { it.isHttps && it.host != "demo.invalid" }
+            ?.let { endpoint ->
+                val origin = endpoint.resolve("/")!!
+                DeviceAccess(getSharedPreferences("device_${origin.host}_${origin.port}", MODE_PRIVATE), okHttp, origin)
+            }
+        val diagnosticsReporter = DiagnosticsReporter(
+            consentStore = diagnosticsConsentStore,
+            credentialsProvider = { deviceAccess?.diagnosticsCredentials() },
+            contextProvider = {
+                val ready = configRepository.configState.value as? ConfigState.Ready
+                DiagnosticContext(
+                    deviceModel = Build.MODEL.orEmpty().ifBlank { "UNKNOWN_DEVICE" },
+                    androidVersion = Build.VERSION.RELEASE.orEmpty().ifBlank { Build.VERSION.SDK_INT.toString() },
+                    appVersion = BuildConfig.VERSION_NAME,
+                    configRevision = ready?.config?.revision,
+                    configRefreshedAtMs = ready?.refreshedAtMs,
+                )
+            },
+            httpClient = okHttp,
+            scope = appScope,
+        )
         AppContainer(
             okHttpClient = okHttp,
             configEndpointProvider = endpointProvider,
@@ -102,13 +135,9 @@ class HomeTvApplication : Application() {
             autoStartManager = autoStartManager,
             lineHistoryStore = lineHistoryStore,
             searchHistoryStore = searchHistoryStore,
-            // 仅信任构建注入的服务域名，不允许调试 Intent 改写凭据目的地。
-            deviceAccess = BuildConfig.DEFAULT_CONFIG_URL.toHttpUrlOrNull()
-                ?.takeIf { it.isHttps && it.host != "demo.invalid" }
-                ?.let { endpoint ->
-                    val origin = endpoint.resolve("/")!!
-                    DeviceAccess(getSharedPreferences("device_${origin.host}_${origin.port}", MODE_PRIVATE), okHttp, origin)
-                },
+            deviceAccess = deviceAccess,
+            diagnosticsConsentStore = diagnosticsConsentStore,
+            diagnosticsReporter = diagnosticsReporter,
         )
     }
 

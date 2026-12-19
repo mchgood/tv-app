@@ -132,3 +132,16 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 - **多源并发检索与首字母兜底**：苹果 CMS 优先请求 `?ac=detail&wd=<关键词>`，自定义 JSON 优先请求 `?wd=<关键词>`；若远端返回空列表（例如接口不支持 `ZHZ` 等拼音首字母查询），电视端自动回退拉取列表并在本机通过轻量汉字拼音首字母与中英数字匹配器过滤。各片库通过 `supervisorScope` 与单源超时互相隔离，单个接口超时或返回错误时保留其余片库有效结果并在界面标注降级片库名称。
 - **严格跨源身份合并边界**：仅当两条候选记录的规范化名称、有效年份、明确作品类型（电影或电视剧）、季数（如有）以及电视剧集数/集号集合均明确存在且完全一致时，才合并为一条结果并保留全部来源的可选播放线路；同名不同年份、不同类型、不同季数、集数冲突、缺年份、缺类型或存在缺集号线路时严禁自动合并，必须独立展示。
 - **本机搜索历史与扫码接入点**：搜索历史通过 Jetpack DataStore 仅保存于当前电视本机，支持去重置顶、限制条数与一键清空，绝不向服务端上传且不同设备互不影响；同时在搜索会话与主界面暴露 `onExternalKeywordSubmitted(keyword)` 公开接入点，供后续 #26 局域网手机扫码搜索直接推送关键词。
+
+## #30 远程故障诊断
+
+电视端默认关闭诊断上报（DataStore 持久化，默认 `false`），仅在设置面板中由家人明确开启“允许远程故障诊断”后，才在首帧超时、持续卡顿换线、解码异常或全线路失败时异步提交 `POST /v1/diagnostics`。未授权时绝不发起诊断请求；诊断接口超时、不可达或返回 5xx 时静默吞掉异常，不得阻塞或中断直播播放。
+
+| 方法和路径 | 鉴权与输入 | 成功响应 |
+| --- | --- | --- |
+| `POST /v1/diagnostics` | `Authorization: Bearer <设备凭据>`；严格白名单 JSON（禁止多余字段） | `202 Accepted`，返回 `accepted` 与匿名 `deviceId` |
+| `GET /v1/admin/diagnostics` | `Authorization: Bearer <管理员会话令牌>`；可选查询参数 `deviceId`（精确匹配匿名编号）、`limit`（1–200，默认 50） | `200 OK`，返回按 `occurredAtMs DESC, id DESC` 倒序排列的 `events`、`limit`、`maxStored` |
+
+允许上报的白名单字段仅限以下 12 项：`deviceId`（可选；若传入必须与当前凭据绑定的匿名设备编号一致，不匹配返回 403）、`deviceModel`、`androidVersion`、`appVersion`、`configRevision`、`configRefreshedAtMs`、`failureReason`（枚举/脱敏短码，如 `FIRST_FRAME_TIMEOUT`、`STALL_SWITCH`、`DECODER_ERROR`、`ALL_LINES_FAILED`、`NETWORK_ERROR`、`SOURCE_ERROR`、`PLAYBACK_ERROR`）、`lineId`、`decoderError`（脱敏短码）、`firstFrameMs`、`stallCount`、`occurredAtMs`。严禁上报或存储观看历史、搜索记录、频道名称、完整播放地址、查询参数、Token/凭据、Authorization 头或 PIN。
+
+服务端使用 `extra="forbid"` 拒绝任何白名单之外的字段（返回 422 且错误体不回显敏感输入），并对所有文本字段二次脱敏清洗（剥离 `http(s)://`、`rtsp://`、`rtmp://`、`udp://`、`rtp://`、`mms://`、`file://`、查询串、认证头及 `token/password/secret/pin` 等片段）。无效或未登记设备凭据返回 401，已禁用设备返回 403 `DEVICE_DISABLED`。事件持久化于数据卷 `diagnostics.db`（禁止对外静态托管），并强制保留上限（默认最近 2000 条）防止占满存储。Nginx 显式放行 `POST /v1/diagnostics` 并限制请求体大小（16 KB）与禁用缓存。

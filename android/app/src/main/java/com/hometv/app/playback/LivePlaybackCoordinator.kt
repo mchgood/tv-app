@@ -1,10 +1,13 @@
 package com.hometv.app.playback
 
+import com.hometv.app.diagnostics.DiagnosticFailureReason
+import com.hometv.app.diagnostics.RawPlaybackDiagnosticEvent
 import com.hometv.app.model.Channel
 import com.hometv.app.model.PlaybackLine
 import com.hometv.app.model.PlaybackPolicy
 import com.hometv.app.player.LivePlayer
 import com.hometv.app.player.PlaybackRequest
+import com.hometv.app.player.PlayerErrorType
 import com.hometv.app.player.PlayerEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -85,12 +88,14 @@ fun LivePlaybackCoordinator(
     lineHistoryStore: LineHistoryStore = InMemoryLineHistoryStore(),
     lineOrderResolver: LineOrderResolver = LineOrderResolver(lineHistoryStore),
     clock: () -> Long = { lineHistoryStore.currentTimeMs() },
+    onDiagnosticEvent: ((RawPlaybackDiagnosticEvent) -> Unit)? = null,
 ): LivePlaybackCoordinator = DefaultLivePlaybackCoordinator(
     player = player,
     scope = scope,
     lineHistoryStore = lineHistoryStore,
     lineOrderResolver = lineOrderResolver,
     clock = clock,
+    onDiagnosticEvent = onDiagnosticEvent,
 )
 
 /**
@@ -102,6 +107,7 @@ class DefaultLivePlaybackCoordinator(
     private val lineHistoryStore: LineHistoryStore = InMemoryLineHistoryStore(),
     private val lineOrderResolver: LineOrderResolver = LineOrderResolver(lineHistoryStore),
     private val clock: () -> Long = { lineHistoryStore.currentTimeMs() },
+    private val onDiagnosticEvent: ((RawPlaybackDiagnosticEvent) -> Unit)? = null,
 ) : LivePlaybackCoordinator {
 
     private val requestIdGenerator = AtomicLong(0L)
@@ -122,6 +128,11 @@ class DefaultLivePlaybackCoordinator(
     private var retryWaitStartedAtMs: Long? = null
     private var inPlaceRecoveryAttemptedForCurrentLine: Boolean = false
     private var pausedByLifecycle: Boolean = false
+    private var lastTriedLineId: String? = null
+    private var lastFirstFrameMs: Long? = null
+    private var lastDecoderError: String? = null
+    private var currentLineStallCount: Int = 0
+    private var sessionStallCount: Int = 0
     private var observerJob: Job? = null
     private var startSessionJob: Job? = null
     private var firstFrameTimeoutJob: Job? = null
@@ -227,6 +238,11 @@ class DefaultLivePlaybackCoordinator(
         activeRequestId = 0L
         hasRenderedFirstFrame = false
         inPlaceRecoveryAttemptedForCurrentLine = false
+        lastTriedLineId = null
+        lastFirstFrameMs = null
+        lastDecoderError = null
+        currentLineStallCount = 0
+        sessionStallCount = 0
         cancelFirstFrameTimer()
         cancelStallTimer()
         cancelLowFrequencyRetryTimer()
@@ -270,6 +286,10 @@ class DefaultLivePlaybackCoordinator(
         val reqId = requestIdGenerator.incrementAndGet()
         activeRequestId = reqId
         hasRenderedFirstFrame = false
+        lastTriedLineId = line.id
+        lastFirstFrameMs = null
+        lastDecoderError = null
+        currentLineStallCount = 0
         if (resetRecoveryFlag) {
             inPlaceRecoveryAttemptedForCurrentLine = false
         }
@@ -303,6 +323,19 @@ class DefaultLivePlaybackCoordinator(
             if (token != activeSessionToken || requestId != activeRequestId || pausedByLifecycle || hasRenderedFirstFrame) {
                 return@launch
             }
+            val now = clock()
+            val elapsedMs = firstFrameWaitStartedAtMs?.let { (now - it).coerceAtLeast(0L) }
+                ?: currentPolicy.firstFrameMs.coerceAtLeast(0L)
+            emitDiagnostic(
+                RawPlaybackDiagnosticEvent(
+                    failureReason = DiagnosticFailureReason.FIRST_FRAME_TIMEOUT,
+                    lineId = candidateLines.getOrNull(currentLineIndex)?.id,
+                    decoderError = null,
+                    firstFrameMs = elapsedMs,
+                    stallCount = currentLineStallCount,
+                    occurredAtMs = now,
+                ),
+            )
             failCurrentLineAndAdvance(token)
         }
     }
@@ -332,6 +365,16 @@ class DefaultLivePlaybackCoordinator(
 
     private fun handleStallTimeout(token: Long) {
         cancelStallTimer()
+        emitDiagnostic(
+            RawPlaybackDiagnosticEvent(
+                failureReason = DiagnosticFailureReason.STALL_SWITCH,
+                lineId = candidateLines.getOrNull(currentLineIndex)?.id,
+                decoderError = null,
+                firstFrameMs = lastFirstFrameMs,
+                stallCount = currentLineStallCount.coerceAtLeast(1),
+                occurredAtMs = clock(),
+            ),
+        )
         val hasNextLine = currentLineIndex + 1 < candidateLines.size
         if (hasNextLine) {
             failCurrentLineAndAdvance(token)
@@ -368,12 +411,26 @@ class DefaultLivePlaybackCoordinator(
 
     private fun enterAllLinesFailed(channel: Channel, token: Long) {
         if (token != activeSessionToken || pausedByLifecycle) return
+        val reportedLineId = lastTriedLineId
+        val reportedDecoderError = lastDecoderError
+        val reportedFirstFrameMs = lastFirstFrameMs
+        val reportedStallCount = sessionStallCount
         activeRequestId = 0L
         hasRenderedFirstFrame = false
         inPlaceRecoveryAttemptedForCurrentLine = false
         cancelFirstFrameTimer()
         cancelStallTimer()
         player.stop()
+        emitDiagnostic(
+            RawPlaybackDiagnosticEvent(
+                failureReason = DiagnosticFailureReason.ALL_LINES_FAILED,
+                lineId = reportedLineId,
+                decoderError = reportedDecoderError,
+                firstFrameMs = reportedFirstFrameMs,
+                stallCount = reportedStallCount,
+                occurredAtMs = clock(),
+            ),
+        )
         _playbackState.value = LivePlaybackState.AllLinesFailed(channel)
         retryWaitStartedAtMs = clock()
         scheduleLowFrequencyRetry(
@@ -408,6 +465,7 @@ class DefaultLivePlaybackCoordinator(
         when (event) {
             is PlayerEvent.FirstFrameRendered -> {
                 if (event.requestId != activeRequestId) return
+                lastFirstFrameMs = firstFrameWaitStartedAtMs?.let { (clock() - it).coerceAtLeast(0L) }
                 hasRenderedFirstFrame = true
                 inPlaceRecoveryAttemptedForCurrentLine = false
                 cancelFirstFrameTimer()
@@ -431,6 +489,8 @@ class DefaultLivePlaybackCoordinator(
             is PlayerEvent.Buffering -> {
                 if (event.requestId != activeRequestId) return
                 if (hasRenderedFirstFrame && stallStartedAtMs == null) {
+                    currentLineStallCount += 1
+                    sessionStallCount += 1
                     stallStartedAtMs = clock()
                     scheduleStallTimeout(
                         token = token,
@@ -442,12 +502,45 @@ class DefaultLivePlaybackCoordinator(
 
             is PlayerEvent.Error -> {
                 if (event.requestId != activeRequestId) return
+                val reason = when (event.errorType) {
+                    PlayerErrorType.DECODER -> DiagnosticFailureReason.DECODER_ERROR
+                    PlayerErrorType.TIMEOUT ->
+                        if (!hasRenderedFirstFrame) DiagnosticFailureReason.FIRST_FRAME_TIMEOUT
+                        else DiagnosticFailureReason.PLAYBACK_ERROR
+                    PlayerErrorType.NETWORK -> DiagnosticFailureReason.NETWORK_ERROR
+                    PlayerErrorType.SOURCE -> DiagnosticFailureReason.SOURCE_ERROR
+                    PlayerErrorType.UNKNOWN -> DiagnosticFailureReason.PLAYBACK_ERROR
+                }
+                val decoderCode = if (event.errorType == PlayerErrorType.DECODER) event.safeCode else null
+                lastDecoderError = decoderCode
+                val now = clock()
+                val firstFrame = if (hasRenderedFirstFrame) {
+                    lastFirstFrameMs
+                } else {
+                    firstFrameWaitStartedAtMs?.let { (now - it).coerceAtLeast(0L) }
+                }
+                emitDiagnostic(
+                    RawPlaybackDiagnosticEvent(
+                        failureReason = reason,
+                        lineId = activeLine.id,
+                        decoderError = decoderCode,
+                        firstFrameMs = firstFrame,
+                        stallCount = currentLineStallCount,
+                        occurredAtMs = now,
+                    ),
+                )
                 failCurrentLineAndAdvance(token)
             }
 
             is PlayerEvent.Loading,
             PlayerEvent.Idle,
             PlayerEvent.Stopped -> Unit
+        }
+    }
+
+    private fun emitDiagnostic(event: RawPlaybackDiagnosticEvent) {
+        runCatching {
+            onDiagnosticEvent?.invoke(event)
         }
     }
 }

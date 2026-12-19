@@ -18,6 +18,7 @@ sealed interface ConfigState {
     data class Ready(
         val config: RemoteConfig,
         val source: ConfigSource,
+        val refreshedAtMs: Long? = null,
     ) : ConfigState
 
     data class FirstInstallFailed(
@@ -62,6 +63,7 @@ interface ConfigRepository {
 class OnlineConfigRepository(
     private val endpointProvider: ConfigEndpointProvider,
     private val fetcher: RemoteConfigFetcher,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) : ConfigRepository {
 
     private val mutex = Mutex()
@@ -92,6 +94,7 @@ class OnlineConfigRepository(
                 _configState.value = ConfigState.Ready(
                     config = result.config,
                     source = ConfigSource.NETWORK,
+                    refreshedAtMs = clockMs(),
                 )
                 RefreshResult.Updated(result.config.revision)
             }

@@ -41,6 +41,23 @@ def credential(auth=Depends(HTTPBearer(auto_error=False))):
     return hashlib.sha256(auth.credentials.encode()).digest()
 
 
+def verify_device(directory, digest):
+    """校验设备凭据对应的已登记启用设备，返回匿名设备编号或 403 响应。"""
+    db_path = directory / "devices.db"
+    if not db_path.exists():
+        raise HTTPException(401, "设备凭据无效")
+    with closing(sqlite3.connect(db_path)) as db:
+        db.row_factory = sqlite3.Row
+        row = db.execute(
+            "SELECT deviceId, enabled FROM devices WHERE digest=?", (digest,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(401, "设备凭据无效")
+    if not row["enabled"]:
+        return denied("DEVICE_DISABLED", "设备已禁用，请联系维护者")
+    return row["deviceId"]
+
+
 def mount_devices(app, admin, directory):
     @contextmanager
     def transaction():
