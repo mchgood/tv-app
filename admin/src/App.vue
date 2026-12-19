@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import UpdatePublisher from "./UpdatePublisher.vue";
+import DevicePanel from "./DevicePanel.vue";
 import { ref } from "vue";
 import {
   ElButton,
@@ -297,6 +298,7 @@ function publish() {
         发布后，电视刷新配置即可取得新频道。已有上次观看记录时优先恢复原频道。
       </p>
       <UpdatePublisher :busy="busy" @publish="run" />
+      <DevicePanel @expired="state = undefined" />
     </main>
     <el-dialog
       v-model="editing"

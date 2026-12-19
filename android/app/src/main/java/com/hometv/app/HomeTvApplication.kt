@@ -1,6 +1,8 @@
 package com.hometv.app
 
 import android.app.Application
+import com.hometv.app.device.DeviceAccess
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.hometv.app.channel.ChannelMemoryStore
 import com.hometv.app.channel.DataStoreChannelMemoryStore
 import com.hometv.app.channel.InMemoryChannelMemoryStore
@@ -44,6 +46,7 @@ class AppContainer(
     val channelFavoritesStore: ChannelFavoritesStore = InMemoryChannelFavoritesStore(),
     val configCacheStore: ConfigCacheStore? = null,
     val autoStartManager: AutoStartManager? = null,
+    val deviceAccess: DeviceAccess? = null,
     val lineHistoryStore: LineHistoryStore = InMemoryLineHistoryStore(),
 )
 
@@ -93,6 +96,13 @@ class HomeTvApplication : Application() {
             configCacheStore = cacheStore,
             autoStartManager = autoStartManager,
             lineHistoryStore = lineHistoryStore,
+            // 仅信任构建注入的服务域名，不允许调试 Intent 改写凭据目的地。
+            deviceAccess = BuildConfig.DEFAULT_CONFIG_URL.toHttpUrlOrNull()
+                ?.takeIf { it.isHttps && it.host != "demo.invalid" }
+                ?.let { endpoint ->
+                    val origin = endpoint.resolve("/")!!
+                    DeviceAccess(getSharedPreferences("device_${origin.host}_${origin.port}", MODE_PRIVATE), okHttp, origin)
+                },
         )
     }
 

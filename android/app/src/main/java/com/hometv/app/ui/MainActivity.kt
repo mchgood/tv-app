@@ -39,6 +39,9 @@ import com.hometv.app.ui.overlay.SettingsOverlayController
 import com.hometv.app.update.UpdateController
 import com.hometv.app.update.UpdateService
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -95,6 +98,20 @@ class MainActivity : AppCompatActivity() {
             onResumePlayback = { viewModel.onHostStart() },
         )
         playbackLifecycleController.register(this)
+        container.deviceAccess?.let { access ->
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    var previous: String? = null
+                    while (true) {
+                        val notice = withContext(Dispatchers.IO) { access.refresh() }
+                        access.deviceLabel()?.let { settingsOverlayController.showDeviceLabel(it) }
+                        if (notice != null && notice != previous) viewModel.showToast(notice)
+                        previous = notice
+                        delay(300_000L)
+                    }
+                }
+            }
+        }
 
         liveCenterKeyDetector = CenterKeyLongPressDetector(scope = lifecycleScope)
         backPressHandler = BackPressHandler(

@@ -56,6 +56,10 @@ class SettingsOverlayController(
         }
     }
 
+    fun showDeviceLabel(label: String) {
+        binding.settingsTitle.text = "设置 · 设备 $label"
+    }
+
     fun isVisible(): Boolean = binding.settingsOverlayRoot.visibility == View.VISIBLE
 
     private fun hasOtherVisibleChild(): Boolean {
