@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import MovieCatalogs from "./MovieCatalogs.vue";
+import DevicePanel from "./DevicePanel.vue";
 import { ref } from "vue";
 import {
   ElButton,
@@ -303,6 +304,7 @@ function publish() {
         :blank="blank"
         @saved="state = $event"
       />
+      <DevicePanel @expired="state = undefined" />
     </main>
     <el-dialog
       v-model="editing"
