@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import GuideEditor from "./GuideEditor.vue";
 import MovieCatalogs from "./MovieCatalogs.vue";
+import UpdatePublisher from "./UpdatePublisher.vue";
 import type { Programme } from "./api";
 import DevicePanel from "./DevicePanel.vue";
 import { ref } from "vue";
@@ -335,6 +336,7 @@ function publish() {
         :blank="blank"
         @saved="state = $event"
       />
+      <UpdatePublisher :busy="busy" @publish="run" />
       <DevicePanel @expired="state = undefined" />
     </main>
     <GuideEditor ref="guideEditor" :busy="busy" @save="saveGuide" />

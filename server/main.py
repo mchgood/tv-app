@@ -12,6 +12,7 @@ from pydantic import BaseModel, SecretStr
 from devices import mount_devices
 from catalog import Catalog, Draft, Release
 from movies import register_movies
+from updates import register_updates
 
 
 class Login(BaseModel):
@@ -44,6 +45,8 @@ def create_app():
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
+        if request.url.path == "/v1/admin/updates":
+            return await error(request, HTTPException(422, "请检查应用版本号、名称、更新说明和安装包"))
         if request.url.path.startswith(("/v1/devices", "/v1/admin/devices")):
             return await error(request, HTTPException(422, "请检查设备编号、上限及宽限期"))
         return await error(request, HTTPException(422, "请检查频道信息及公开播放地址"))
@@ -100,6 +103,7 @@ def create_app():
     def rollback(revision: int, body: Release):
         return catalog.publish(body, restore=revision)
 
+    register_updates(app, protected, Path(os.environ["HOMETV_DATA"]) / "updates")
     mount_devices(app, protected, Path(os.environ["HOMETV_DATA"]))
     api.include_router(protected)
     app.include_router(api)

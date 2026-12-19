@@ -141,6 +141,24 @@ try {
         data,
       );
     }
+    if (width === 375) {
+      await page.getByText("应用更新", { exact: true }).click();
+      await page.getByLabel("版本号").fill("2");
+      await page.getByLabel("版本名称").fill("1.0");
+      await page.getByLabel("更新说明").fill("改善换台");
+      await page.getByLabel("安装包").setInputFiles({
+        name: "test.apk",
+        mimeType: "application/vnd.android.package-archive",
+        buffer: Buffer.from(process.env.TEST_APK, "base64"),
+      });
+      await click("发布应用");
+      await page.getByText("已发布 1.0（2）").waitFor();
+      const release = await page.evaluate(() =>
+        fetch("/v1/updates/latest").then((r) => r.json()),
+      );
+      assert.equal(release.mode, "recommended");
+      assert.equal(release.notes, "改善换台");
+    }
     await click("退出");
     await page.close();
     console.log(width, "通过");

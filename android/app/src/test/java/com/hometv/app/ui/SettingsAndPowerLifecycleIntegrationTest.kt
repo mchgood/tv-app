@@ -93,6 +93,11 @@ class SettingsAndPowerLifecycleIntegrationTest {
 
         assertEquals(View.VISIBLE, settingsRoot.visibility)
         assertTrue("开机自动启动条目应默认获焦", autoStartRow.hasFocus())
+        assertEquals(R.id.settingsUpdate, autoStartRow.nextFocusDownId)
+        val update = activity.findViewById<View>(R.id.settingsUpdate)
+        assertTrue(update.isFocusable && update.performClick())
+        shadowOf(activity.mainLooper).idle()
+        assertEquals(0, fakePlayer.stopCount)
         assertEquals("已关闭", autoStartValue.text.toString())
         assertEquals(
             "开机自启受部分电视厂商系统限制，关闭或受限时可从桌面手动打开",
