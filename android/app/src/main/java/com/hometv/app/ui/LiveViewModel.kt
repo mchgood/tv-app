@@ -2,6 +2,9 @@ package com.hometv.app.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.hometv.app.channel.ChannelMemoryStore
+import com.hometv.app.channel.ChannelNavigator
+import com.hometv.app.channel.DigitInputBuffer
 import com.hometv.app.config.ConfigRepository
 import com.hometv.app.config.ConfigState
 import com.hometv.app.config.RefreshTrigger
@@ -10,6 +13,8 @@ import com.hometv.app.model.RemoteConfig
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.playback.LivePlaybackState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,34 +23,66 @@ import kotlinx.coroutines.launch
 
 /**
  * 直播主界面状态协调 ViewModel：
- * 协调远端配置状态流与播放状态流，供后续 02/03/04/08/09 按扩展点接入。
+ * 协调远端配置状态流、配置热更新不中断稳定播放、频道切换/记忆/数字直达与播放状态流，供后续 03/04/08/09 按扩展点接入。
  */
 class LiveViewModel(
     private val configRepository: ConfigRepository,
     private val playbackCoordinator: LivePlaybackCoordinator,
     externalScope: CoroutineScope? = null,
-    private val initialChannelSelector: (RemoteConfig) -> Channel? = { it.findDefaultChannel() },
+    private val initialChannelSelector: ((RemoteConfig) -> Channel?)? = null,
+    private val channelMemoryStore: ChannelMemoryStore? = null,
+    private val channelNavigator: ChannelNavigator = ChannelNavigator(),
+    private val switchDebounceMs: Long = DEFAULT_SWITCH_DEBOUNCE_MS,
+    digitConfirmDelayMs: Long = DigitInputBuffer.DEFAULT_CONFIRM_DELAY_MS,
+    maxDigitLength: Int = DigitInputBuffer.DEFAULT_MAX_DIGITS,
+    private val toastDurationMs: Long = DEFAULT_TOAST_DURATION_MS,
 ) : ViewModel() {
 
     private val scope: CoroutineScope = externalScope ?: viewModelScope
 
     private val _activeNonErrorOverlay = MutableStateFlow(OverlayLayer.NONE)
     private val _toastMessage = MutableStateFlow<String?>(null)
+    private val _selectedChannel = MutableStateFlow<Channel?>(null)
+    private val digitInputBuffer = DigitInputBuffer(
+        scope = scope,
+        confirmDelayMs = digitConfirmDelayMs,
+        maxDigits = maxDigitLength,
+        onConfirm = { digits -> handleDigitConfirm(digits) },
+    )
+
     private val _uiState = MutableStateFlow(LiveUiState())
     val uiState: StateFlow<LiveUiState> = _uiState.asStateFlow()
 
     private var started: Boolean = false
     private var initialPlaybackTriggered: Boolean = false
+    private var lastAppliedConfig: RemoteConfig? = null
+    private var pendingSwitchJob: Job? = null
+    private var toastDismissJob: Job? = null
 
     init {
+        val baseFlow = combine(
+            configRepository.configState,
+            playbackCoordinator.playbackState,
+            _activeNonErrorOverlay,
+            _toastMessage,
+        ) { configState, playbackState, nonErrorOverlay, toast ->
+            BaseSnapshot(configState, playbackState, nonErrorOverlay, toast)
+        }
+
         scope.launch {
             combine(
-                configRepository.configState,
-                playbackCoordinator.playbackState,
-                _activeNonErrorOverlay,
-                _toastMessage,
-            ) { configState, playbackState, nonErrorOverlay, toast ->
-                buildUiState(configState, playbackState, nonErrorOverlay, toast)
+                baseFlow,
+                _selectedChannel,
+                digitInputBuffer.input,
+            ) { base, selectedChannel, digitInput ->
+                buildUiState(
+                    configState = base.configState,
+                    playbackState = base.playbackState,
+                    nonErrorOverlay = base.nonErrorOverlay,
+                    toast = base.toast,
+                    selectedChannel = selectedChannel,
+                    digitInput = digitInput,
+                )
             }.collect { snapshot ->
                 _uiState.value = snapshot
             }
@@ -53,19 +90,15 @@ class LiveViewModel(
 
         scope.launch {
             configRepository.configState.collect { configState ->
-                if (configState is ConfigState.Ready && !initialPlaybackTriggered) {
-                    val target = initialChannelSelector(configState.config)
-                    if (target != null) {
-                        initialPlaybackTriggered = true
-                        playbackCoordinator.playChannel(target, configState.config.playback)
-                    }
+                if (configState is ConfigState.Ready) {
+                    handleConfigReady(configState.config)
                 }
             }
         }
     }
 
     /**
-     * 冷启动入口：拉取远端配置并在就绪后自动播放默认频道（免登录、免填地址）。
+     * 冷启动入口：拉取远端配置并在就绪后优先恢复上次直播频道，缺省回退默认频道（免登录、免填地址）。
      */
     fun start() {
         if (started) return
@@ -73,6 +106,42 @@ class LiveViewModel(
         scope.launch {
             configRepository.initialize()
         }
+    }
+
+    /**
+     * 遥控器上键 / 频道+：按远端配置顺序循环切到上一频道（带快速连切防抖）。
+     */
+    fun switchToPreviousChannel() {
+        switchRelative(next = false)
+    }
+
+    /**
+     * 遥控器下键 / 频道-：按远端配置顺序循环切到下一频道（带快速连切防抖）。
+     */
+    fun switchToNextChannel() {
+        switchRelative(next = true)
+    }
+
+    /**
+     * 遥控器数字键输入（0..9）：回显已输入数字，超时或达最大位数自动确认切台。
+     */
+    fun onDigitPressed(digit: Int) {
+        if (_uiState.value.config == null) return
+        digitInputBuffer.appendDigit(digit)
+    }
+
+    /**
+     * 遥控器确定键在数字输入中立即提交切台；无待提交数字时返回 false 交由原逻辑处理。
+     */
+    fun confirmDigitInput(): Boolean = digitInputBuffer.confirmNow()
+
+    /**
+     * 遥控器返回键在数字输入中取消当前数字缓冲；无待取消数字时返回 false。
+     */
+    fun cancelDigitInput(): Boolean {
+        if (!digitInputBuffer.hasInput()) return false
+        digitInputBuffer.clear()
+        return true
     }
 
     /**
@@ -95,15 +164,14 @@ class LiveViewModel(
     }
 
     /**
-     * 供后续票据（02/03/04）切换频道时调用。
+     * 直接切换并播放指定频道（供数字直达与后续 03/04 频道列表、收藏页调用）。
      */
     fun playChannel(channel: Channel) {
-        val policy = _uiState.value.config?.playback
-        if (policy != null) {
-            playbackCoordinator.playChannel(channel, policy)
-        } else {
-            playbackCoordinator.playChannel(channel)
-        }
+        digitInputBuffer.clear()
+        pendingSwitchJob?.cancel()
+        pendingSwitchJob = null
+        _selectedChannel.value = channel
+        commitChannelPlayback(channel)
     }
 
     fun setOverlay(layer: OverlayLayer) {
@@ -112,8 +180,18 @@ class LiveViewModel(
         }
     }
 
-    fun showToast(message: String?) {
+    fun showToast(message: String?, autoDismissMs: Long? = null) {
+        toastDismissJob?.cancel()
+        toastDismissJob = null
         _toastMessage.value = message
+        if (!message.isNullOrBlank() && autoDismissMs != null && autoDismissMs > 0L) {
+            toastDismissJob = scope.launch {
+                delay(autoDismissMs)
+                if (_toastMessage.value == message) {
+                    _toastMessage.value = null
+                }
+            }
+        }
     }
 
     fun onHostStart() {
@@ -121,12 +199,184 @@ class LiveViewModel(
     }
 
     fun onHostStop() {
+        pendingSwitchJob?.cancel()
+        pendingSwitchJob = null
+        digitInputBuffer.clear()
         playbackCoordinator.onHostStop()
     }
 
     override fun onCleared() {
         super.onCleared()
+        pendingSwitchJob?.cancel()
+        toastDismissJob?.cancel()
+        digitInputBuffer.clear()
         playbackCoordinator.release()
+    }
+
+    private suspend fun handleConfigReady(newConfig: RemoteConfig) {
+        if (!initialPlaybackTriggered) {
+            val target = resolveInitialChannel(newConfig)
+            if (target != null) {
+                initialPlaybackTriggered = true
+                lastAppliedConfig = newConfig
+                _selectedChannel.value = target
+                playbackCoordinator.playChannel(target, newConfig.playback)
+            }
+            return
+        }
+
+        if (lastAppliedConfig == newConfig) return
+        lastAppliedConfig = newConfig
+
+        // 如果当前用户正在等待防抖换台，刷新待选频道元数据但不强行打断
+        val pendingSelected = _selectedChannel.value
+        if (pendingSelected != null) {
+            newConfig.channels.firstOrNull { it.id == pendingSelected.id }?.let { updated ->
+                _selectedChannel.value = updated
+            }
+        }
+
+        when (val playbackState = playbackCoordinator.playbackState.value) {
+            is LivePlaybackState.Playing -> reconcileActivePlayback(
+                playingChannel = playbackState.channel,
+                activeLineId = playbackState.lineId,
+                newConfig = newConfig,
+            )
+
+            is LivePlaybackState.Connecting -> reconcileActivePlayback(
+                playingChannel = playbackState.channel,
+                activeLineId = playbackState.lineId,
+                newConfig = newConfig,
+            )
+
+            is LivePlaybackState.SwitchingLine -> reconcileActivePlayback(
+                playingChannel = playbackState.channel,
+                activeLineId = playbackState.lineId,
+                newConfig = newConfig,
+            )
+
+            is LivePlaybackState.AllLinesFailed -> {
+                val target = newConfig.channels.firstOrNull { it.id == playbackState.channel.id }
+                    ?: newConfig.findDefaultChannel()
+                if (target != null) {
+                    _selectedChannel.value = target
+                    playbackCoordinator.playChannel(target, newConfig.playback)
+                }
+            }
+
+            LivePlaybackState.Idle -> {
+                val target = resolveInitialChannel(newConfig)
+                if (target != null) {
+                    _selectedChannel.value = target
+                    playbackCoordinator.playChannel(target, newConfig.playback)
+                }
+            }
+
+            is LivePlaybackState.PausedForLifecycle -> {
+                // 休眠/后台期间不主动起播，避免后台出声
+            }
+        }
+    }
+
+    /**
+     * 后台配置刷新生效时的直播协调策略：
+     * - 当前正在播放的频道仍存在于新配置中，且当前线路地址与请求头仍有效 → 不打断稳定直播；
+     * - 当前频道已被新配置删除 → 回退至新配置的默认频道；
+     * - 当前频道仍在但当前线路已被下线/替换为新地址 → 切换到新配置下该频道的可用线路。
+     */
+    private fun reconcileActivePlayback(
+        playingChannel: Channel,
+        activeLineId: String,
+        newConfig: RemoteConfig,
+    ) {
+        val updatedChannel = newConfig.channels.firstOrNull { it.id == playingChannel.id }
+        if (updatedChannel == null) {
+            val fallback = newConfig.findDefaultChannel()
+            if (fallback != null) {
+                _selectedChannel.value = fallback
+                playbackCoordinator.playChannel(fallback, newConfig.playback)
+            }
+            return
+        }
+
+        val currentLine = playingChannel.lines.firstOrNull { it.id == activeLineId }
+        val currentLineStillValid = currentLine != null && updatedChannel.lines.any { line ->
+            line.url == currentLine.url && line.headers == currentLine.headers
+        }
+        if (currentLineStillValid) {
+            // 频道存在且当前播放线路仍然有效，绝不打断稳定直播
+            return
+        }
+
+        _selectedChannel.value = updatedChannel
+        playbackCoordinator.playChannel(updatedChannel, newConfig.playback)
+    }
+
+    private suspend fun resolveInitialChannel(config: RemoteConfig): Channel? {
+        if (initialChannelSelector != null) {
+            return initialChannelSelector.invoke(config)
+        }
+        val savedChannelId = runCatching { channelMemoryStore?.getLastLiveChannelId() }.getOrNull()
+        return channelNavigator.resolveInitialChannel(config, savedChannelId)
+    }
+
+    private fun switchRelative(next: Boolean) {
+        val config = _uiState.value.config ?: return
+        digitInputBuffer.clear()
+        val baseChannelId = _selectedChannel.value?.id ?: _uiState.value.currentChannel?.id
+        val target = if (next) {
+            channelNavigator.next(config.channels, baseChannelId)
+        } else {
+            channelNavigator.previous(config.channels, baseChannelId)
+        } ?: return
+
+        _selectedChannel.value = target
+        pendingSwitchJob?.cancel()
+        if (switchDebounceMs <= 0L) {
+            pendingSwitchJob = null
+            commitChannelPlayback(target)
+            return
+        }
+
+        pendingSwitchJob = scope.launch {
+            delay(switchDebounceMs)
+            pendingSwitchJob = null
+            commitChannelPlayback(target)
+        }
+    }
+
+    private fun handleDigitConfirm(rawDigits: String) {
+        val config = _uiState.value.config ?: return
+        val matched = channelNavigator.findByDigitInput(config.channels, rawDigits)
+        if (matched == null) {
+            showToast(CHANNEL_NOT_FOUND_MESSAGE, autoDismissMs = toastDurationMs)
+            return
+        }
+        playChannel(matched)
+    }
+
+    private fun commitChannelPlayback(channel: Channel) {
+        val currentPlayback = playbackCoordinator.playbackState.value
+        val alreadyPlayingTarget =
+            currentPlayback is LivePlaybackState.Playing && currentPlayback.channel.id == channel.id
+        if (!alreadyPlayingTarget) {
+            val policy = _uiState.value.config?.playback
+            if (policy != null) {
+                playbackCoordinator.playChannel(channel, policy)
+            } else {
+                playbackCoordinator.playChannel(channel)
+            }
+        }
+        persistLastLiveChannel(channel.id)
+    }
+
+    private fun persistLastLiveChannel(channelId: String) {
+        val store = channelMemoryStore ?: return
+        scope.launch {
+            runCatching {
+                store.saveLastLiveChannelId(channelId)
+            }
+        }
     }
 
     private fun buildUiState(
@@ -134,22 +384,29 @@ class LiveViewModel(
         playbackState: LivePlaybackState,
         nonErrorOverlay: OverlayLayer,
         toast: String?,
+        selectedChannel: Channel?,
+        digitInput: String,
     ): LiveUiState {
         val config = (configState as? ConfigState.Ready)?.config
-        val channel = when (playbackState) {
+        val playbackChannel = when (playbackState) {
             is LivePlaybackState.Connecting -> playbackState.channel
             is LivePlaybackState.Playing -> playbackState.channel
             is LivePlaybackState.SwitchingLine -> playbackState.channel
             is LivePlaybackState.AllLinesFailed -> playbackState.channel
             is LivePlaybackState.PausedForLifecycle -> playbackState.channel
-            LivePlaybackState.Idle -> config?.findDefaultChannel()
+            LivePlaybackState.Idle -> null
         }
-        val lineId = when (playbackState) {
-            is LivePlaybackState.Connecting -> playbackState.channel
-            is LivePlaybackState.Playing -> playbackState.channel
-            is LivePlaybackState.SwitchingLine -> playbackState.channel
-            else -> null
-        }?.let {
+
+        val isPendingSwitch = selectedChannel != null && selectedChannel.id != playbackChannel?.id
+        val baseChannel = selectedChannel ?: playbackChannel ?: config?.findDefaultChannel()
+        val channel = if (baseChannel != null && config != null) {
+            config.channels.firstOrNull { it.id == baseChannel.id } ?: baseChannel
+        } else {
+            baseChannel
+        }
+        val lineId = if (isPendingSwitch) {
+            null
+        } else {
             when (playbackState) {
                 is LivePlaybackState.Connecting -> playbackState.lineId
                 is LivePlaybackState.Playing -> playbackState.lineId
@@ -164,9 +421,8 @@ class LiveViewModel(
                 nextRetryAtMs = configState.nextRetryAtMs,
             )
 
-            playbackState is LivePlaybackState.AllLinesFailed -> ErrorOverlayState.ChannelPlaybackFailed(
-                channel = playbackState.channel,
-            )
+            playbackState is LivePlaybackState.AllLinesFailed && !isPendingSwitch ->
+                ErrorOverlayState.ChannelPlaybackFailed(channel = playbackState.channel)
 
             else -> null
         }
@@ -175,7 +431,8 @@ class LiveViewModel(
 
         return LiveUiState(
             isLoadingConfig = configState is ConfigState.Loading,
-            isBufferingPlayback = playbackState is LivePlaybackState.Connecting ||
+            isBufferingPlayback = isPendingSwitch ||
+                playbackState is LivePlaybackState.Connecting ||
                 playbackState is LivePlaybackState.SwitchingLine,
             config = config,
             currentChannel = channel,
@@ -184,6 +441,28 @@ class LiveViewModel(
             activeOverlay = effectiveOverlay,
             errorOverlay = errorOverlay,
             toastMessage = toast,
+            digitInput = digitInput,
         )
+    }
+
+    private data class BaseSnapshot(
+        val configState: ConfigState,
+        val playbackState: LivePlaybackState,
+        val nonErrorOverlay: OverlayLayer,
+        val toast: String?,
+    )
+
+    companion object {
+        /**
+         * 快速连续换台防抖窗口：兼顾单次点击跟手性与连按上下键仅起播最后选定频道。
+         */
+        const val DEFAULT_SWITCH_DEBOUNCE_MS = 220L
+
+        /**
+         * 通用轻提示自动隐藏时长（对齐 prototype/tv.js）。
+         */
+        const val DEFAULT_TOAST_DURATION_MS = 1_800L
+
+        const val CHANNEL_NOT_FOUND_MESSAGE = "没有这个频道"
     }
 }

@@ -1,18 +1,28 @@
 package com.hometv.app
 
 import android.app.Application
+import com.hometv.app.channel.ChannelMemoryStore
+import com.hometv.app.channel.DataStoreChannelMemoryStore
+import com.hometv.app.channel.InMemoryChannelMemoryStore
+import com.hometv.app.config.CachedConfigRepository
+import com.hometv.app.config.ConfigCacheStore
 import com.hometv.app.config.ConfigEndpointProvider
 import com.hometv.app.config.ConfigRepository
 import com.hometv.app.config.DefaultConfigEndpointProvider
+import com.hometv.app.config.FileConfigCacheStore
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
-import com.hometv.app.config.OnlineConfigRepository
+import com.hometv.app.config.RemoteConfigValidator
 import com.hometv.app.player.DefaultMediaSourceFactoryProvider
 import com.hometv.app.player.ExoLivePlayer
 import com.hometv.app.player.LivePlayer
 import com.hometv.app.player.MediaSourceFactoryProvider
 import com.hometv.app.power.AutoStartManager
 import com.hometv.app.power.DataStoreAutoStartPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -24,10 +34,14 @@ class AppContainer(
     val configRepository: ConfigRepository,
     val livePlayerFactory: () -> LivePlayer,
     val mediaSourceFactoryProvider: MediaSourceFactoryProvider? = null,
+    val channelMemoryStore: ChannelMemoryStore = InMemoryChannelMemoryStore(),
+    val configCacheStore: ConfigCacheStore? = null,
     val autoStartManager: AutoStartManager? = null,
 )
 
 class HomeTvApplication : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
     private var overrideContainer: AppContainer? = null
@@ -39,9 +53,21 @@ class HomeTvApplication : Application() {
             .writeTimeout(10, TimeUnit.SECONDS)
             .build()
         val endpointProvider = DefaultConfigEndpointProvider()
-        val fetcher = OkHttpRemoteConfigFetcher(okHttp)
-        val configRepository = OnlineConfigRepository(endpointProvider, fetcher)
+        val validator = RemoteConfigValidator()
+        val fetcher = OkHttpRemoteConfigFetcher(okHttp, validator = validator)
+        val cacheStore = FileConfigCacheStore(
+            cacheDir = File(filesDir, "config_cache"),
+            validator = validator,
+        )
+        val configRepository = CachedConfigRepository(
+            endpointProvider = endpointProvider,
+            fetcher = fetcher,
+            cacheStore = cacheStore,
+            backgroundScope = appScope,
+            validator = validator,
+        )
         val mediaSourceFactoryProvider = DefaultMediaSourceFactoryProvider(this, okHttp)
+        val channelMemoryStore = DataStoreChannelMemoryStore(this)
         val autoStartManager = AutoStartManager(
             context = this,
             preferences = DataStoreAutoStartPreferences.create(this),
@@ -52,6 +78,8 @@ class HomeTvApplication : Application() {
             configRepository = configRepository,
             livePlayerFactory = { ExoLivePlayer(this, mediaSourceFactoryProvider) },
             mediaSourceFactoryProvider = mediaSourceFactoryProvider,
+            channelMemoryStore = channelMemoryStore,
+            configCacheStore = cacheStore,
             autoStartManager = autoStartManager,
         )
     }

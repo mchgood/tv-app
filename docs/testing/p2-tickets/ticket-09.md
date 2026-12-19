@@ -35,7 +35,7 @@
   export ANDROID_HOME="$HOME/Library/Android/sdk"
   cd android && ./gradlew testDebugUnitTest assembleDebug --max-workers=1
   ```
-- **实测结果**：全量 10 个测试类共 **33 项测试全部通过（0 失败，0 跳过）**，`app-debug.apk` 构建成功。其中票据 09 新增 5 个测试类共 **13 项测试**：
+- **实测结果**：合并最新 `feat/p2-live-core` 后全量 25 个测试类共 **98 项测试全部通过（0 失败，0 跳过）**，`app-debug.apk` 构建成功。其中票据 09 新增 5 个测试类共 **13 项测试**：
   - `DataStoreAutoStartPreferencesTest`（1 项通过）：验证本机自启偏好默认 `false`，开启与关闭后持久化并可重读。
   - `AutoStartManagerTest`（2 项通过，Robolectric API 23）：验证开启/关闭同步持久化并切换 `BootCompletedReceiver` 为 `COMPONENT_ENABLED_STATE_ENABLED` / `COMPONENT_ENABLED_STATE_DISABLED`；验证厂商 ROM 抛出 `SecurityException` 时安全兜底返回 `restrictedBySystem = true`，不崩溃且不影响手动启动。
   - `BootCompletedReceiverTest`（4 项通过，Robolectric API 23）：验证 Manifest 声明 `RECEIVE_BOOT_COMPLETED` 且 `BootCompletedReceiver` 默认禁用；开关关闭时不启动 `MainActivity`；开关开启时收到 `ACTION_BOOT_COMPLETED` / `ACTION_LOCKED_BOOT_COMPLETED` 均以 `FLAG_ACTIVITY_NEW_TASK` 启动 `MainActivity`；忽略无关广播。

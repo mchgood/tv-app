@@ -10,10 +10,12 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.hometv.app.HomeTvApplication
 import com.hometv.app.R
+import com.hometv.app.config.CachedConfigRepository
 import com.hometv.app.config.ConfigRepository
 import com.hometv.app.config.DefaultConfigEndpointProvider
+import com.hometv.app.config.FileConfigCacheStore
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
-import com.hometv.app.config.OnlineConfigRepository
+import com.hometv.app.config.RemoteConfigValidator
 import com.hometv.app.databinding.ActivityMainBinding
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.player.LivePlayer
@@ -23,6 +25,7 @@ import com.hometv.app.power.PlaybackLifecycleController
 import com.hometv.app.ui.overlay.ErrorOverlayController
 import com.hometv.app.ui.overlay.SettingsOverlayController
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * 电视端全屏直播主宿主 Activity（薄宿主，具体浮层与交互由独立 Controller/Dispatcher 承接）。
@@ -61,6 +64,7 @@ class MainActivity : AppCompatActivity() {
             configRepository = configRepository,
             playbackCoordinator = playbackCoordinator,
             externalScope = lifecycleScope,
+            channelMemoryStore = container.channelMemoryStore,
         )
         playbackLifecycleController = PlaybackLifecycleController(
             onSuspendPlayback = { viewModel.onHostStop() },
@@ -109,30 +113,93 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            if (errorOverlayController.isErrorVisible() &&
-                (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)
-            ) {
-                viewModel.onRetryPressed()
-                return true
-            }
-            if (settingsOverlayController.isVisible() && event.keyCode == KeyEvent.KEYCODE_BACK) {
-                viewModel.setOverlay(OverlayLayer.NONE)
-                return true
-            }
-            if (!errorOverlayController.isErrorVisible() &&
-                (event.keyCode == KeyEvent.KEYCODE_MENU || event.keyCode == KeyEvent.KEYCODE_SETTINGS)
-            ) {
-                val target = if (settingsOverlayController.isVisible()) {
-                    OverlayLayer.NONE
-                } else {
-                    OverlayLayer.SETTINGS
-                }
-                viewModel.setOverlay(target)
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            if (handleKeyDown(event)) {
                 return true
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleKeyDown(event: KeyEvent): Boolean {
+        val state = viewModel.uiState.value
+        val keyCode = event.keyCode
+
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0) {
+            if (viewModel.cancelDigitInput()) {
+                return true
+            }
+            if (settingsOverlayController.isVisible()) {
+                viewModel.setOverlay(OverlayLayer.NONE)
+                return true
+            }
+        }
+
+        if ((keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SETTINGS) &&
+            event.repeatCount == 0 &&
+            !errorOverlayController.isErrorVisible()
+        ) {
+            val target = if (settingsOverlayController.isVisible()) {
+                OverlayLayer.NONE
+            } else {
+                OverlayLayer.SETTINGS
+            }
+            viewModel.setOverlay(target)
+            return true
+        }
+
+        if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+            if (state.digitInput.isNotEmpty()) {
+                if (event.repeatCount == 0) {
+                    viewModel.confirmDigitInput()
+                }
+                return true
+            }
+            if (errorOverlayController.isErrorVisible()) {
+                if (event.repeatCount == 0) {
+                    viewModel.onRetryPressed()
+                }
+                return true
+            }
+        }
+
+        if (canSwitchChannelInOverlay(state)) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    viewModel.switchToPreviousChannel()
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    viewModel.switchToNextChannel()
+                    return true
+                }
+
+                else -> {
+                    val digit = mapKeyCodeToDigit(keyCode)
+                    if (digit != null) {
+                        if (event.repeatCount == 0) {
+                            viewModel.onDigitPressed(digit)
+                        }
+                        return true
+                    }
+                }
+            }
+        }
+
+        return false
+    }
+
+    private fun canSwitchChannelInOverlay(state: LiveUiState): Boolean =
+        state.activeOverlay == OverlayLayer.NONE ||
+            (state.activeOverlay == OverlayLayer.ERROR && state.errorOverlay is ErrorOverlayState.ChannelPlaybackFailed)
+
+    private fun mapKeyCodeToDigit(keyCode: Int): Int? = when (keyCode) {
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> keyCode - KeyEvent.KEYCODE_0
+        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> keyCode - KeyEvent.KEYCODE_NUMPAD_0
+        else -> null
     }
 
     private fun observeUiState() {
@@ -145,6 +212,7 @@ class MainActivity : AppCompatActivity() {
                             visible = state.activeOverlay == OverlayLayer.SETTINGS,
                             autoStartEnabled = latestAutoStartEnabled,
                         )
+                        renderDigitInput(state.digitInput)
                         renderToast(state.toastMessage)
                     }
                 }
@@ -176,6 +244,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderDigitInput(digits: String) {
+        if (digits.isEmpty()) {
+            binding.digitInputView.visibility = View.GONE
+        } else {
+            binding.digitInputView.text = digits
+            binding.digitInputView.visibility = View.VISIBLE
+        }
+    }
+
     private fun renderToast(message: String?) {
         if (message.isNullOrBlank()) {
             binding.toastView.visibility = View.GONE
@@ -191,9 +268,16 @@ class MainActivity : AppCompatActivity() {
             return container.configRepository
         }
         val endpointProvider = DefaultConfigEndpointProvider(overrideUrl = overrideUrl)
-        return OnlineConfigRepository(
+        val validator = RemoteConfigValidator()
+        return CachedConfigRepository(
             endpointProvider = endpointProvider,
-            fetcher = OkHttpRemoteConfigFetcher(container.okHttpClient),
+            fetcher = OkHttpRemoteConfigFetcher(container.okHttpClient, validator = validator),
+            cacheStore = FileConfigCacheStore(
+                cacheDir = File(filesDir, "config_cache_override"),
+                validator = validator,
+            ),
+            backgroundScope = lifecycleScope,
+            validator = validator,
         )
     }
 
