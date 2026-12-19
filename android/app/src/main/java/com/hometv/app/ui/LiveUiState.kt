@@ -27,6 +27,7 @@ sealed interface ErrorOverlayState {
 
     data class ChannelPlaybackFailed(
         val channel: Channel,
+        val message: String = LivePlaybackState.AllLinesFailed.DEFAULT_FAILURE_MESSAGE,
     ) : ErrorOverlayState
 }
 

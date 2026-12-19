@@ -53,11 +53,22 @@ class LiveViewModel(
 
         scope.launch {
             configRepository.configState.collect { configState ->
-                if (configState is ConfigState.Ready && !initialPlaybackTriggered) {
-                    val target = initialChannelSelector(configState.config)
-                    if (target != null) {
-                        initialPlaybackTriggered = true
-                        playbackCoordinator.playChannel(target, configState.config.playback)
+                if (configState is ConfigState.Ready) {
+                    val config = configState.config
+                    if (!initialPlaybackTriggered) {
+                        val target = initialChannelSelector(config)
+                        if (target != null) {
+                            initialPlaybackTriggered = true
+                            playbackCoordinator.playChannel(target, config.playback)
+                        }
+                    } else {
+                        playbackCoordinator.updatePolicy(config.playback)
+                        val activeChannelId = _uiState.value.currentChannel?.id
+                        if (activeChannelId != null) {
+                            config.channels.firstOrNull { it.id == activeChannelId }?.let { updated ->
+                                playbackCoordinator.updateChannelDefinition(updated)
+                            }
+                        }
                     }
                 }
             }
@@ -104,6 +115,33 @@ class LiveViewModel(
         } else {
             playbackCoordinator.playChannel(channel)
         }
+    }
+
+    /**
+     * 切换至上一频道（循环），保障全线路失败状态下仍可通过遥控器上键脱离故障频道。
+     */
+    fun switchToPreviousChannel() {
+        switchChannelByDelta(-1)
+    }
+
+    /**
+     * 切换至下一频道（循环），保障全线路失败状态下仍可通过遥控器下键脱离故障频道。
+     */
+    fun switchToNextChannel() {
+        switchChannelByDelta(+1)
+    }
+
+    private fun switchChannelByDelta(delta: Int) {
+        val channels = _uiState.value.config?.channels.orEmpty()
+        if (channels.isEmpty()) return
+        val currentId = _uiState.value.currentChannel?.id
+        val currentIndex = channels.indexOfFirst { it.id == currentId }
+        val targetIndex = if (currentIndex < 0) {
+            0
+        } else {
+            (currentIndex + delta).mod(channels.size)
+        }
+        playChannel(channels[targetIndex])
     }
 
     fun setOverlay(layer: OverlayLayer) {
@@ -166,6 +204,7 @@ class LiveViewModel(
 
             playbackState is LivePlaybackState.AllLinesFailed -> ErrorOverlayState.ChannelPlaybackFailed(
                 channel = playbackState.channel,
+                message = playbackState.message,
             )
 
             else -> null

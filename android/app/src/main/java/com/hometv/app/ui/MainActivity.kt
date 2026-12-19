@@ -14,6 +14,7 @@ import com.hometv.app.config.DefaultConfigEndpointProvider
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.OnlineConfigRepository
 import com.hometv.app.databinding.ActivityMainBinding
+import com.hometv.app.playback.DefaultLivePlaybackCoordinator
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.player.LivePlayer
 import com.hometv.app.ui.overlay.ErrorOverlayController
@@ -42,9 +43,10 @@ class MainActivity : AppCompatActivity() {
         livePlayer = container.livePlayerFactory()
         livePlayer.attachSurface(binding.playerView)
 
-        playbackCoordinator = LivePlaybackCoordinator(
+        playbackCoordinator = DefaultLivePlaybackCoordinator(
             player = livePlayer,
             scope = lifecycleScope,
+            lineHistoryStore = container.lineHistoryStore,
         )
         viewModel = LiveViewModel(
             configRepository = configRepository,
@@ -87,14 +89,36 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN &&
-            errorOverlayController.isErrorVisible() &&
-            (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)
-        ) {
-            if (event.repeatCount == 0) {
-                viewModel.onRetryPressed()
+        if (event.action == KeyEvent.ACTION_DOWN && errorOverlayController.isErrorVisible()) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER -> {
+                    if (event.repeatCount == 0) {
+                        viewModel.onRetryPressed()
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    if (viewModel.uiState.value.errorOverlay is ErrorOverlayState.ChannelPlaybackFailed) {
+                        if (event.repeatCount == 0) {
+                            viewModel.switchToPreviousChannel()
+                        }
+                        return true
+                    }
+                }
+
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    if (viewModel.uiState.value.errorOverlay is ErrorOverlayState.ChannelPlaybackFailed) {
+                        if (event.repeatCount == 0) {
+                            viewModel.switchToNextChannel()
+                        }
+                        return true
+                    }
+                }
             }
-            return true
         }
         return super.dispatchKeyEvent(event)
     }

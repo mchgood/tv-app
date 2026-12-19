@@ -8,6 +8,7 @@ import com.hometv.app.player.PlaybackRequest
 import com.hometv.app.player.PlayerEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,7 +35,13 @@ sealed interface LivePlaybackState {
 
     data class AllLinesFailed(
         val channel: Channel,
-    ) : LivePlaybackState
+        val message: String = DEFAULT_FAILURE_MESSAGE,
+    ) : LivePlaybackState {
+        companion object {
+            const val DEFAULT_FAILURE_MESSAGE =
+                "当前频道暂时无法播放。按确定键重试，按上下键切换频道"
+        }
+    }
 
     data class PausedForLifecycle(
         val channel: Channel,
@@ -42,24 +49,78 @@ sealed interface LivePlaybackState {
 }
 
 /**
- * 直播播放协调器（票据 01 冻结外部方法契约，票据 06 在此基础上扩展首帧超时、卡顿恢复、线路健康度与低频重试）。
+ * 直播播放协调器接口契约：
+ * 统一管理多线路自动选线、首帧超时切换、卡顿恢复/换线、全失败低频重试与跨频道防抢播。
  */
-class LivePlaybackCoordinator(
+interface LivePlaybackCoordinator {
+    val playbackState: StateFlow<LivePlaybackState>
+
+    fun playChannel(channel: Channel, policy: PlaybackPolicy = PlaybackPolicy())
+
+    fun retryCurrentChannel()
+
+    fun updatePolicy(policy: PlaybackPolicy)
+
+    fun updateChannelDefinition(channel: Channel)
+
+    fun onHostStop()
+
+    fun onHostStart()
+
+    fun release()
+}
+
+/**
+ * 兼容既有调用方（`LivePlaybackCoordinator(player, scope)`）的工厂函数。
+ */
+fun LivePlaybackCoordinator(
+    player: LivePlayer,
+    scope: CoroutineScope,
+    lineHistoryStore: LineHistoryStore = InMemoryLineHistoryStore(),
+    lineOrderResolver: LineOrderResolver = LineOrderResolver(lineHistoryStore),
+    clock: () -> Long = { lineHistoryStore.currentTimeMs() },
+): LivePlaybackCoordinator = DefaultLivePlaybackCoordinator(
+    player = player,
+    scope = scope,
+    lineHistoryStore = lineHistoryStore,
+    lineOrderResolver = lineOrderResolver,
+    clock = clock,
+)
+
+/**
+ * 默认直播播放协调器实现（票据 06）。
+ */
+class DefaultLivePlaybackCoordinator(
     private val player: LivePlayer,
     private val scope: CoroutineScope,
-) {
+    private val lineHistoryStore: LineHistoryStore = InMemoryLineHistoryStore(),
+    private val lineOrderResolver: LineOrderResolver = LineOrderResolver(lineHistoryStore),
+    private val clock: () -> Long = { lineHistoryStore.currentTimeMs() },
+) : LivePlaybackCoordinator {
+
     private val requestIdGenerator = AtomicLong(0L)
+    private val sessionTokenGenerator = AtomicLong(0L)
 
     private val _playbackState = MutableStateFlow<LivePlaybackState>(LivePlaybackState.Idle)
-    val playbackState: StateFlow<LivePlaybackState> = _playbackState.asStateFlow()
+    override val playbackState: StateFlow<LivePlaybackState> = _playbackState.asStateFlow()
 
     private var currentChannel: Channel? = null
     private var currentPolicy: PlaybackPolicy = PlaybackPolicy()
     private var candidateLines: List<PlaybackLine> = emptyList()
     private var currentLineIndex: Int = 0
+    private var activeSessionToken: Long = 0L
     private var activeRequestId: Long = 0L
+    private var hasRenderedFirstFrame: Boolean = false
+    private var firstFrameWaitStartedAtMs: Long? = null
+    private var stallStartedAtMs: Long? = null
+    private var retryWaitStartedAtMs: Long? = null
+    private var inPlaceRecoveryAttemptedForCurrentLine: Boolean = false
     private var pausedByLifecycle: Boolean = false
     private var observerJob: Job? = null
+    private var startSessionJob: Job? = null
+    private var firstFrameTimeoutJob: Job? = null
+    private var stallTimeoutJob: Job? = null
+    private var lowFrequencyRetryJob: Job? = null
 
     init {
         observerJob = scope.launch {
@@ -69,60 +130,136 @@ class LivePlaybackCoordinator(
         }
     }
 
-    fun playChannel(channel: Channel, policy: PlaybackPolicy = PlaybackPolicy()) {
+    override fun playChannel(channel: Channel, policy: PlaybackPolicy) {
         pausedByLifecycle = false
         currentChannel = channel
         currentPolicy = policy
-        candidateLines = channel.lines.sortedBy { it.priority }
-        currentLineIndex = 0
-        if (candidateLines.isEmpty()) {
-            activeRequestId = 0L
-            player.stop()
-            _playbackState.value = LivePlaybackState.AllLinesFailed(channel)
-            return
-        }
-        startLineAt(index = 0, isSwitch = false)
+        val token = beginNewSession()
+        startChannelSession(channel, token)
     }
 
-    fun retryCurrentChannel() {
+    override fun retryCurrentChannel() {
         val channel = currentChannel ?: return
         playChannel(channel, currentPolicy)
     }
 
-    fun onHostStop() {
+    override fun updatePolicy(policy: PlaybackPolicy) {
+        currentPolicy = policy
+        val firstFrameStart = firstFrameWaitStartedAtMs
+        if (!pausedByLifecycle && !hasRenderedFirstFrame && activeRequestId > 0L && firstFrameStart != null) {
+            val elapsed = (clock() - firstFrameStart).coerceAtLeast(0L)
+            val remaining = (policy.firstFrameMs - elapsed).coerceAtLeast(0L)
+            scheduleFirstFrameTimeout(
+                token = activeSessionToken,
+                requestId = activeRequestId,
+                delayMs = remaining,
+            )
+        }
+        val stallStart = stallStartedAtMs
+        if (!pausedByLifecycle && hasRenderedFirstFrame && activeRequestId > 0L && stallStart != null) {
+            val elapsed = (clock() - stallStart).coerceAtLeast(0L)
+            val remaining = (policy.stallMs - elapsed).coerceAtLeast(0L)
+            scheduleStallTimeout(
+                token = activeSessionToken,
+                requestId = activeRequestId,
+                delayMs = remaining,
+            )
+        }
+        val retryStart = retryWaitStartedAtMs
+        if (!pausedByLifecycle && _playbackState.value is LivePlaybackState.AllLinesFailed && retryStart != null) {
+            val elapsed = (clock() - retryStart).coerceAtLeast(0L)
+            val remaining = (policy.retryMs - elapsed).coerceAtLeast(0L)
+            scheduleLowFrequencyRetry(
+                token = activeSessionToken,
+                delayMs = remaining,
+            )
+        }
+    }
+
+    override fun updateChannelDefinition(channel: Channel) {
+        val existing = currentChannel ?: return
+        if (existing.id == channel.id) {
+            currentChannel = channel
+        }
+    }
+
+    override fun onHostStop() {
         val channel = currentChannel ?: return
         pausedByLifecycle = true
-        activeRequestId = 0L
+        beginNewSession()
         player.stop()
         _playbackState.value = LivePlaybackState.PausedForLifecycle(channel)
     }
 
-    fun onHostStart() {
+    override fun onHostStart() {
         val channel = currentChannel ?: return
         if (!pausedByLifecycle) return
         pausedByLifecycle = false
         playChannel(channel, currentPolicy)
     }
 
-    fun release() {
+    override fun release() {
+        beginNewSession()
         observerJob?.cancel()
         observerJob = null
-        activeRequestId = 0L
         player.release()
         _playbackState.value = LivePlaybackState.Idle
     }
 
-    private fun startLineAt(index: Int, isSwitch: Boolean) {
+    private fun beginNewSession(): Long {
+        val token = sessionTokenGenerator.incrementAndGet()
+        activeSessionToken = token
+        activeRequestId = 0L
+        hasRenderedFirstFrame = false
+        inPlaceRecoveryAttemptedForCurrentLine = false
+        cancelFirstFrameTimer()
+        cancelStallTimer()
+        cancelLowFrequencyRetryTimer()
+        startSessionJob?.cancel()
+        startSessionJob = null
+        return token
+    }
+
+    private fun startChannelSession(channel: Channel, token: Long) {
+        if (channel.lines.isEmpty()) {
+            enterAllLinesFailed(channel, token)
+            return
+        }
+        startSessionJob = scope.launch {
+            val resolved = lineOrderResolver.resolve(channel, clock())
+            if (token != activeSessionToken || pausedByLifecycle) return@launch
+            candidateLines = resolved
+            currentLineIndex = 0
+            if (candidateLines.isEmpty()) {
+                enterAllLinesFailed(channel, token)
+                return@launch
+            }
+            startLineAt(index = 0, isSwitch = false, token = token)
+        }
+    }
+
+    private fun startLineAt(
+        index: Int,
+        isSwitch: Boolean,
+        token: Long,
+        resetRecoveryFlag: Boolean = true,
+    ) {
+        if (token != activeSessionToken || pausedByLifecycle) return
         val channel = currentChannel ?: return
         val line = candidateLines.getOrNull(index)
         if (line == null) {
-            activeRequestId = 0L
-            _playbackState.value = LivePlaybackState.AllLinesFailed(channel)
+            enterAllLinesFailed(channel, token)
             return
         }
         currentLineIndex = index
         val reqId = requestIdGenerator.incrementAndGet()
         activeRequestId = reqId
+        hasRenderedFirstFrame = false
+        if (resetRecoveryFlag) {
+            inPlaceRecoveryAttemptedForCurrentLine = false
+        }
+        cancelStallTimer()
+        firstFrameWaitStartedAtMs = clock()
         _playbackState.value = if (isSwitch) {
             LivePlaybackState.SwitchingLine(channel, line.id)
         } else {
@@ -137,37 +274,159 @@ class LivePlaybackCoordinator(
                 headers = line.headers,
             ),
         )
+        scheduleFirstFrameTimeout(
+            token = token,
+            requestId = reqId,
+            delayMs = currentPolicy.firstFrameMs.coerceAtLeast(0L),
+        )
+    }
+
+    private fun scheduleFirstFrameTimeout(token: Long, requestId: Long, delayMs: Long) {
+        firstFrameTimeoutJob?.cancel()
+        firstFrameTimeoutJob = scope.launch {
+            delay(delayMs)
+            if (token != activeSessionToken || requestId != activeRequestId || pausedByLifecycle || hasRenderedFirstFrame) {
+                return@launch
+            }
+            failCurrentLineAndAdvance(token)
+        }
+    }
+
+    private fun cancelFirstFrameTimer() {
+        firstFrameTimeoutJob?.cancel()
+        firstFrameTimeoutJob = null
+        firstFrameWaitStartedAtMs = null
+    }
+
+    private fun scheduleStallTimeout(token: Long, requestId: Long, delayMs: Long) {
+        stallTimeoutJob?.cancel()
+        stallTimeoutJob = scope.launch {
+            delay(delayMs)
+            if (token != activeSessionToken || requestId != activeRequestId || pausedByLifecycle || !hasRenderedFirstFrame) {
+                return@launch
+            }
+            handleStallTimeout(token)
+        }
+    }
+
+    private fun cancelStallTimer() {
+        stallTimeoutJob?.cancel()
+        stallTimeoutJob = null
+        stallStartedAtMs = null
+    }
+
+    private fun handleStallTimeout(token: Long) {
+        cancelStallTimer()
+        val hasNextLine = currentLineIndex + 1 < candidateLines.size
+        if (hasNextLine) {
+            failCurrentLineAndAdvance(token)
+            return
+        }
+        if (!inPlaceRecoveryAttemptedForCurrentLine) {
+            inPlaceRecoveryAttemptedForCurrentLine = true
+            startLineAt(
+                index = currentLineIndex,
+                isSwitch = false,
+                token = token,
+                resetRecoveryFlag = false,
+            )
+        } else {
+            failCurrentLineAndAdvance(token)
+        }
+    }
+
+    private fun failCurrentLineAndAdvance(token: Long) {
+        val channel = currentChannel ?: return
+        val activeLine = candidateLines.getOrNull(currentLineIndex)
+        cancelFirstFrameTimer()
+        cancelStallTimer()
+        if (activeLine != null) {
+            lineHistoryStore.recordFailure(channel.id, activeLine.id, clock())
+        }
+        val nextIndex = currentLineIndex + 1
+        if (nextIndex < candidateLines.size) {
+            startLineAt(nextIndex, isSwitch = true, token = token)
+        } else {
+            enterAllLinesFailed(channel, token)
+        }
+    }
+
+    private fun enterAllLinesFailed(channel: Channel, token: Long) {
+        if (token != activeSessionToken || pausedByLifecycle) return
+        activeRequestId = 0L
+        hasRenderedFirstFrame = false
+        inPlaceRecoveryAttemptedForCurrentLine = false
+        cancelFirstFrameTimer()
+        cancelStallTimer()
+        player.stop()
+        _playbackState.value = LivePlaybackState.AllLinesFailed(channel)
+        retryWaitStartedAtMs = clock()
+        scheduleLowFrequencyRetry(
+            token = token,
+            delayMs = currentPolicy.retryMs.coerceAtLeast(0L),
+        )
+    }
+
+    private fun scheduleLowFrequencyRetry(token: Long, delayMs: Long) {
+        lowFrequencyRetryJob?.cancel()
+        lowFrequencyRetryJob = scope.launch {
+            delay(delayMs)
+            if (token != activeSessionToken || pausedByLifecycle) return@launch
+            val channel = currentChannel ?: return@launch
+            val nextToken = beginNewSession()
+            startChannelSession(channel, nextToken)
+        }
+    }
+
+    private fun cancelLowFrequencyRetryTimer() {
+        lowFrequencyRetryJob?.cancel()
+        lowFrequencyRetryJob = null
+        retryWaitStartedAtMs = null
     }
 
     private fun handlePlayerEvent(event: PlayerEvent) {
         val channel = currentChannel ?: return
         val activeLine = candidateLines.getOrNull(currentLineIndex) ?: return
         if (pausedByLifecycle) return
+        val token = activeSessionToken
 
         when (event) {
-            is PlayerEvent.FirstFrameRendered -> {
-                if (event.requestId != activeRequestId) return
+            is PlayerEvent.FirstFrameRendered,
+            is PlayerEvent.Playing -> {
+                val requestId = when (event) {
+                    is PlayerEvent.FirstFrameRendered -> event.requestId
+                    is PlayerEvent.Playing -> event.requestId
+                    else -> return
+                }
+                if (requestId != activeRequestId) return
+                hasRenderedFirstFrame = true
+                inPlaceRecoveryAttemptedForCurrentLine = false
+                cancelFirstFrameTimer()
+                cancelStallTimer()
                 _playbackState.value = LivePlaybackState.Playing(channel, activeLine.id)
+                scope.launch {
+                    lineHistoryStore.recordSuccess(channel.id, activeLine.id)
+                }
             }
 
-            is PlayerEvent.Playing -> {
+            is PlayerEvent.Buffering -> {
                 if (event.requestId != activeRequestId) return
-                _playbackState.value = LivePlaybackState.Playing(channel, activeLine.id)
+                if (hasRenderedFirstFrame && stallStartedAtMs == null) {
+                    stallStartedAtMs = clock()
+                    scheduleStallTimeout(
+                        token = token,
+                        requestId = event.requestId,
+                        delayMs = currentPolicy.stallMs.coerceAtLeast(0L),
+                    )
+                }
             }
 
             is PlayerEvent.Error -> {
                 if (event.requestId != activeRequestId) return
-                val nextIndex = currentLineIndex + 1
-                if (nextIndex < candidateLines.size) {
-                    startLineAt(nextIndex, isSwitch = true)
-                } else {
-                    activeRequestId = 0L
-                    _playbackState.value = LivePlaybackState.AllLinesFailed(channel)
-                }
+                failCurrentLineAndAdvance(token)
             }
 
             is PlayerEvent.Loading,
-            is PlayerEvent.Buffering,
             PlayerEvent.Idle,
             PlayerEvent.Stopped -> Unit
         }

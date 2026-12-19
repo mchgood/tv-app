@@ -6,6 +6,9 @@ import com.hometv.app.config.ConfigRepository
 import com.hometv.app.config.DefaultConfigEndpointProvider
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.OnlineConfigRepository
+import com.hometv.app.playback.DataStoreLineHistoryStore
+import com.hometv.app.playback.InMemoryLineHistoryStore
+import com.hometv.app.playback.LineHistoryStore
 import com.hometv.app.player.DefaultMediaSourceFactoryProvider
 import com.hometv.app.player.ExoLivePlayer
 import com.hometv.app.player.LivePlayer
@@ -22,6 +25,7 @@ class AppContainer(
     val configRepository: ConfigRepository,
     val livePlayerFactory: () -> LivePlayer,
     val mediaSourceFactoryProvider: MediaSourceFactoryProvider? = null,
+    val lineHistoryStore: LineHistoryStore = InMemoryLineHistoryStore(),
 )
 
 class HomeTvApplication : Application() {
@@ -39,12 +43,14 @@ class HomeTvApplication : Application() {
         val fetcher = OkHttpRemoteConfigFetcher(okHttp)
         val configRepository = OnlineConfigRepository(endpointProvider, fetcher)
         val mediaSourceFactoryProvider = DefaultMediaSourceFactoryProvider(this, okHttp)
+        val lineHistoryStore = DataStoreLineHistoryStore(this)
         AppContainer(
             okHttpClient = okHttp,
             configEndpointProvider = endpointProvider,
             configRepository = configRepository,
             livePlayerFactory = { ExoLivePlayer(this, mediaSourceFactoryProvider) },
             mediaSourceFactoryProvider = mediaSourceFactoryProvider,
+            lineHistoryStore = lineHistoryStore,
         )
     }
 

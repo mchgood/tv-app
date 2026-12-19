@@ -13,6 +13,7 @@ import com.hometv.app.R
 import com.hometv.app.config.DefaultConfigEndpointProvider
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.OnlineConfigRepository
+import com.hometv.app.playback.DataStoreLineHistoryStore
 import com.hometv.app.player.FakeLivePlayer
 import com.hometv.app.player.PlayerErrorType
 import kotlinx.coroutines.Dispatchers
@@ -157,6 +158,43 @@ class MainActivityLaunchTest {
 
         assertEquals(View.GONE, errorRoot.visibility)
         assertFalse(fakePlayer.playedRequests.size < 2)
+
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `全线路失败浮层支持遥控器上下键切台脱离故障台，默认容器注入 DataStoreLineHistoryStore`() {
+        val app = ApplicationProvider.getApplicationContext<HomeTvApplication>()
+        assertTrue(
+            "默认 AppContainer 应提供本机 DataStore 线路历史存储",
+            app.appContainer.lineHistoryStore is DataStoreLineHistoryStore,
+        )
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody(sampleConfig("cctv1")))
+        val fakePlayer = FakeLivePlayer()
+        installTestContainer(fakePlayer)
+
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        shadowOf(activity.mainLooper).idle()
+
+        // 默认台 cctv1 失败弹出故障层
+        fakePlayer.emitErrorForLatest(PlayerErrorType.NETWORK, "HTTP_503")
+        shadowOf(activity.mainLooper).idle()
+        val errorRoot = activity.findViewById<View>(R.id.errorOverlayRoot)
+        assertEquals(View.VISIBLE, errorRoot.visibility)
+
+        // 按下键脱离故障台切至下一台 nature
+        val handled = activity.dispatchKeyEvent(
+            android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN),
+        )
+        assertTrue("故障弹窗状态下下键应触发切台", handled)
+        shadowOf(activity.mainLooper).idle()
+
+        assertEquals("nature", fakePlayer.playedRequests.last().channelId)
+        fakePlayer.emitPlayingForLatest()
+        shadowOf(activity.mainLooper).idle()
+        assertEquals(View.GONE, errorRoot.visibility)
 
         controller.pause().stop().destroy()
     }
