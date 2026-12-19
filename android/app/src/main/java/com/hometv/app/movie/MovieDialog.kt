@@ -300,7 +300,7 @@ class MovieDialog(
             setBackgroundResource(R.drawable.bg_focus_button)
             setPadding(dp(22), dp(10), dp(22), dp(10))
             setOnClickListener {
-                host.startActivity(Intent(host, MoviePlayerActivity::class.java).putExtra("url", movie.url))
+                host.startActivity(MoviePlayerActivity.createMovieIntent(host, movie))
             }
         }
         val metaLine = formatDetailMetadata(movie)
@@ -317,6 +317,7 @@ class MovieDialog(
                         addView(label(metaLine, 15f, ContextCompat.getColor(context, R.color.text_secondary)))
                     }
                     addView(play)
+                    addView(com.hometv.app.ui.overlay.favoriteButton(host, com.hometv.app.history.VodFavoriteItem.fromMovie(movie)))
                     addView(
                         ScrollView(context).apply {
                             isFocusable = true
