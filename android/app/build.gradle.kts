@@ -93,6 +93,8 @@ dependencies {
     // 存储与图片
     implementation(libs.datastore.preferences)
     implementation(libs.coil)
+    // 轻量纯矩阵二维码编码（仅 core，无相机或重型 UI 依赖）
+    implementation(libs.zxing.core)
 
     // 单元测试
     testImplementation(libs.junit)

@@ -2,7 +2,17 @@ package com.hometv.app.search
 
 import android.app.Dialog
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.SystemClock
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import com.hometv.app.search.lan.LanSearchHttpServer
+import com.hometv.app.search.lan.LanSearchStartResult
+import com.hometv.app.search.lan.PhoneSearchSessionManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.text.Editable
@@ -40,7 +50,7 @@ import kotlinx.coroutines.launch
  * - 浏览与检索期间保留底层全屏直播不停止，仅在用户确认播放某条线路/剧集时启动点播播放页；
  * - 支持普通遥控器屏上 36 键字母数字软键盘（如 ZHZ）、文本直接输入中文/英文/数字、本机搜索历史重搜与一键清空；
  * - 展示经严格身份合并后的结果列表（标明年份、类型、季数/集数与可用线路数），确认后进入详情选线播放；
- * - 公开 [onExternalKeywordSubmitted] 供后续 #26（局域网手机扫码输入）直接推入当前搜索会话。
+ * - 手机扫码仅向当前搜索页提交关键词，退出、进入详情或退到后台时撤销。
  */
 class SearchDialog(
     private val host: ComponentActivity,
@@ -198,6 +208,93 @@ class SearchDialog(
         setPadding(dp(16), dp(36), dp(16), dp(36))
     }
 
+    private var phoneJob: Job? = null
+    private var phoneServer: LanSearchHttpServer? = null
+    private val phoneCode = ImageView(context).apply {
+        contentDescription = "手机搜索二维码"
+        visibility = View.GONE
+    }
+    private val phoneNotice = label("", size = 15f).apply {
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+    }
+    private val phoneButton = focusButton("手机扫码", textSp = 14f).apply {
+        setOnClickListener { startPhoneInput() }
+    }
+
+    private fun stopPhoneInput() {
+        phoneJob?.cancel()
+        phoneJob = null
+        phoneServer?.stop()
+        phoneServer = null
+        phoneCode.setImageDrawable(null)
+        phoneCode.visibility = View.GONE
+        phoneNotice.visibility = View.GONE
+        phoneButton.text = "手机扫码"
+    }
+
+    private fun startPhoneInput() {
+        stopPhoneInput()
+        phoneNotice.text = "正在准备二维码…"
+        phoneNotice.visibility = View.VISIBLE
+        val manager = PhoneSearchSessionManager(clockMs = SystemClock::elapsedRealtime)
+        lateinit var server: LanSearchHttpServer
+        server = LanSearchHttpServer(manager, onKeywordSubmitted = { keyword ->
+            host.lifecycleScope.launch(Dispatchers.Main.immediate) {
+                // 回调排队期间可能已经换码、切到详情或退到后台。
+                if (phoneServer === server && manager.activeSession() != null && isShowing &&
+                    host.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                    controller.uiState.value.selectedResult == null
+                ) {
+                    onExternalKeywordSubmitted(keyword)
+                }
+            }
+        })
+        phoneServer = server
+        phoneJob = host.lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { server.start() }
+                if (phoneServer !== server) return@launch
+                when (result) {
+                    is LanSearchStartResult.Started -> {
+                        val bitmap = withContext(Dispatchers.Default) {
+                            val matrix = QRCodeWriter().encode(result.url, BarcodeFormat.QR_CODE, 384, 384)
+                            val pixels = IntArray(matrix.width * matrix.height) { i ->
+                                if (matrix[i % matrix.width, i / matrix.width]) Color.BLACK else Color.WHITE
+                            }
+                            Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
+                        }
+                        phoneCode.setImageBitmap(bitmap)
+                        phoneCode.visibility = View.VISIBLE
+                        phoneButton.text = "换二维码"
+                        phoneNotice.text = "请用同一局域网内的手机扫码，5 分钟内有效。\n网络隔离或打不开时，请用遥控器搜索。"
+                        delay((result.session.expiresAtMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+                        phoneNotice.text = "二维码已过期，请重新扫码或用遥控器搜索。"
+                    }
+                    is LanSearchStartResult.LanUnavailable -> phoneNotice.text = result.message
+                    is LanSearchStartResult.BindFailed -> phoneNotice.text = result.message
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                phoneNotice.text = "手机输入暂不可用，请用遥控器搜索。"
+            } finally {
+                server.stop()
+                if (phoneServer === server) {
+                    phoneServer = null
+                    phoneCode.setImageDrawable(null)
+                    phoneCode.visibility = View.GONE
+                    phoneButton.text = "手机扫码"
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        stopPhoneInput()
+        super.onStop()
+    }
+
     private lateinit var firstKeyButton: Button
     private val searchRootView: View = buildSearchView()
     private val detailContainer = LinearLayout(context).apply {
@@ -217,6 +314,7 @@ class SearchDialog(
         }
 
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) stopPhoneInput()
             if (event == Lifecycle.Event.ON_DESTROY) {
                 dismiss()
             }
@@ -232,8 +330,7 @@ class SearchDialog(
     }
 
     /**
-     * 预留给 #26（局域网手机扫码搜索）的公开接入点：
-     * 收到手机提交的关键词后直接同步当前搜索框并触发多源并发检索。
+     * 手机关键词沿用遥控器搜索的过滤与历史策略。
      */
     fun onExternalKeywordSubmitted(keyword: String) {
         controller.onExternalKeywordSubmitted(keyword)
@@ -265,6 +362,7 @@ class SearchDialog(
                 },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
+            addView(phoneButton)
             addView(label("返回键退出", size = 14f, color = 0xFFE4EBF5.toInt()))
         }
         root.addView(
@@ -367,6 +465,10 @@ class SearchDialog(
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF121F32.toInt())
             setPadding(dp(12), dp(10), dp(12), dp(10))
+            addView(phoneCode, LinearLayout.LayoutParams(dp(168), dp(168)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            })
+            addView(phoneNotice, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(emptyResultsView)
             addView(
                 resultsListView,
@@ -399,6 +501,7 @@ class SearchDialog(
         // 切换搜索列表视图与详情选线视图
         val detail = state.selectedResult
         if (detail != null) {
+            if (phoneServer != null) stopPhoneInput()
             if (detail != lastRenderedDetail || state.selectedLineIndex != lastRenderedLineIndex) {
                 lastRenderedDetail = detail
                 lastRenderedLineIndex = state.selectedLineIndex

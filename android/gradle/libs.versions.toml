@@ -18,6 +18,7 @@ retrofit = "2.11.0"
 room = "2.6.1"
 datastore = "1.1.1"
 coil = "2.7.0"
+zxingCore = "3.5.3"
 
 junit = "4.13.2"
 robolectric = "4.14.1"
@@ -57,6 +58,7 @@ room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
 room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 coil = { group = "io.coil-kt", name = "coil", version.ref = "coil" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 
 # 单元测试
 junit = { group = "junit", name = "junit", version.ref = "junit" }
