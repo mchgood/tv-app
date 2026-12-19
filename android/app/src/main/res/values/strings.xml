@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 桌面显示名称 -->
+    <string name="app_name">家视</string>
+    <string name="app_subtitle">HomeTV</string>
+
+    <!-- 启动与加载提示 -->
+    <string name="loading_config">正在加载频道配置…</string>
+    <string name="loading_channel">正在连接 %1$s…</string>
+
+    <!-- 首装无缓存配置失败提示（对齐 SPEC.md 与票据 05） -->
+    <string name="error_first_install_title">暂时无法获取频道配置</string>
+    <string name="error_first_install_message">请检查网络连接，应用将自动重试（无需手动填写地址）</string>
+    <string name="action_retry_now">立即重试</string>
+
+    <!-- 全线路失败固定提示（对齐 SPEC.md 与 playback.md） -->
+    <string name="error_playback_title">当前频道暂时无法播放</string>
+    <string name="error_playback_message">按确定键重试，按上下键切换频道</string>
+    <string name="action_reconnect">重新连接</string>
+
+    <!-- 通用轻提示与按键文案 -->
+    <string name="toast_press_back_again_to_exit">再按一次返回键退出</string>
+    <string name="toast_trying_backup_line">正在尝试备用线路…</string>
+    <string name="toast_playback_recovered">已恢复播放</string>
+    <string name="toast_channel_not_found">没有这个频道</string>
+    <string name="toast_favorited">已收藏</string>
+    <string name="toast_unfavorited">已取消收藏</string>
+</resources>

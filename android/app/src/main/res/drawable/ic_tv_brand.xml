@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 对齐 prototype/icons.js 的 Lucide tv 电视机轮廓矢量路径 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M17,2 L12,7 L7,2"
+        android:strokeWidth="2"
+        android:strokeColor="@color/brand_icon"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M4,7 H20 A2,2 0 0,1 22,9 V20 A2,2 0 0,1 20,22 H4 A2,2 0 0,1 2,20 V9 A2,2 0 0,1 4,7 Z"
+        android:strokeWidth="2"
+        android:strokeColor="@color/brand_icon"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>
