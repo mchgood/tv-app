@@ -58,7 +58,8 @@ class BackPressHandler(
         OverlayLayer.MAIN_MENU,
         OverlayLayer.CHANNEL_LIST,
         OverlayLayer.FAVORITES,
-        OverlayLayer.SETTINGS -> true
+        OverlayLayer.SETTINGS,
+        OverlayLayer.PLAYER_OPTIONS -> true
 
         OverlayLayer.NONE,
         OverlayLayer.ERROR -> false

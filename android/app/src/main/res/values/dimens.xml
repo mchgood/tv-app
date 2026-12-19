@@ -50,4 +50,5 @@
     <dimen name="info_bar_program_text">19sp</dimen>
     <dimen name="info_bar_next_min_width">210dp</dimen>
     <dimen name="info_bar_progress_height">5dp</dimen>
+    <dimen name="player_options_panel_width">420dp</dimen>
 </resources>

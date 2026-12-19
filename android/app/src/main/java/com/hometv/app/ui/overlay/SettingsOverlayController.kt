@@ -31,13 +31,14 @@ class SettingsOverlayController(
     private fun renderMode(elder: Boolean) = with(binding) {
         if (!textSizes.applyMode(elder)) return@with
         val hide = ElderModePolicy.shouldHideAdvancedSettings(elder)
-        val moveFocus = hide && (settingsUpdate.hasFocus() || settingsDiagnosticsItem.hasFocus())
+        val moveFocus = hide && (settingsPlayerOptions.hasFocus() || settingsUpdate.hasFocus() || settingsDiagnosticsItem.hasFocus())
         val advancedVisibility = if (hide) View.GONE else View.VISIBLE
+        settingsPlayerOptions.visibility = advancedVisibility
         settingsUpdate.visibility = advancedVisibility
         settingsDiagnosticsItem.visibility = advancedVisibility
         settingsDiagnosticsHint.visibility = advancedVisibility
         settingsAutoStartItem.nextFocusDownId = if (hide) settingsBackButton.id else settingsUpdate.id
-        settingsBackButton.nextFocusUpId = if (hide) settingsAutoStartItem.id else settingsDiagnosticsItem.id
+        settingsBackButton.nextFocusUpId = if (hide) settingsAutoStartItem.id else settingsPlayerOptions.id
         settingsAutoStartHint.text = ElderModePolicy.settingsAutoStartHint(elder)
         settingsBackHint.text = ElderModePolicy.settingsBackHint(elder)
         if (moveFocus) settingsAutoStartItem.requestFocus()

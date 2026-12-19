@@ -14,6 +14,7 @@ enum class OverlayLayer {
     CHANNEL_LIST,
     FAVORITES,
     SETTINGS,
+    PLAYER_OPTIONS,
     ERROR,
 }
 

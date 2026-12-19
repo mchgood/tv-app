@@ -26,6 +26,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.hometv.app.HomeTvApplication
 import com.hometv.app.R
+import com.hometv.app.player.*
+import com.hometv.app.ui.overlay.PlayerOptionsMenuController
+import com.hometv.app.ui.overlay.PlayerOptionsMenuState
+import com.hometv.app.ui.overlay.LineChoice
 import com.hometv.app.history.VodMediaType
 import com.hometv.app.history.VodWorkId
 import com.hometv.app.history.WatchHistoryRecord
@@ -91,6 +95,96 @@ class MoviePlayerActivity : ComponentActivity() {
         _seriesController?.removeObserver(observer)
     }
 
+    private lateinit var options: PlayerOptionsMenuController
+    private var decoder = DecoderMode.AUTO
+    private var aspect = AspectRatioMode.ORIGINAL
+    private var speed = 1f
+    private var bandwidth = 0L
+    private var naturalRatio = 0f
+    private var optionsJob: Job? = null
+
+    private fun elderMode(): Boolean {
+        val state = (application as? HomeTvApplication)?.appContainer?.configRepository?.configState?.value
+        return (state as? com.hometv.app.config.ConfigState.Ready)?.config?.features?.elder == true
+    }
+
+    private fun buildPlayer(): Player {
+        playerFactoryForTest?.let { return it(this) }
+        val meter = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.Builder(this).build()
+        val kernel = ExoPlayer.Builder(this, DecoderMediaCodecSelector.createRenderersFactory(this, decoder))
+            .setBandwidthMeter(meter).build()
+        meter.addEventListener(android.os.Handler(mainLooper)) { elapsed, bytes, _ ->
+            if (player === kernel && elapsed > 0) bandwidth = bytes * 8000L / elapsed
+        }
+        ExoPlayerOptionsHelper.applyPlaybackSpeed(kernel, speed)
+        return kernel
+    }
+
+    private fun changeDecoder(mode: DecoderMode) {
+        if (decoder == mode) return
+        position = savedPosition()
+        cancelContent()
+        surface.player = null
+        player?.release()
+        decoder = mode
+        player = try { buildPlayer() } catch (_: RuntimeException) {
+            decoder = DecoderMode.AUTO
+            buildPlayer()
+        }
+        surface.player = player
+        startContent()
+    }
+
+    private fun showOptions() {
+        if (elderMode()) return
+        val kernel = player as? ExoPlayer
+        val lines = routing.manualLineOptions()
+        options.render(PlayerOptionsMenuState(
+            visible = true, isVod = true,
+            lines = if (lines.size > 1) lines.map { LineChoice(it.index.toString(), it.line.displayName) } else emptyList(),
+            activeLineId = routing.currentLineIndex.toString(), decoderMode = decoder,
+            aspectRatioMode = aspect, playbackSpeed = speed,
+            audioTracks = kernel?.let { ExoPlayerOptionsHelper.readAudioTracks(it.currentTracks) }.orEmpty(),
+            subtitleTracks = kernel?.let { ExoPlayerOptionsHelper.readSubtitleTracks(it.currentTracks) }.orEmpty(),
+            metrics = ExoPlayerOptionsHelper.extractMetrics(kernel, bandwidth),
+        ))
+    }
+
+    private fun closeOptions() {
+        optionsJob?.cancel()
+        options.render(PlayerOptionsMenuState())
+        if (isSeriesMode) showControls(!userPaused) else surface.requestFocus()
+    }
+
+    private fun installOptions(root: FrameLayout) {
+        val panel = FrameLayout(this)
+        root.addView(panel)
+        options = PlayerOptionsMenuController(
+            container = panel,
+            onSelectLine = { routing.selectLineManually(it.toInt(), savedPosition()); showOptions() },
+            onSelectDecoderMode = { changeDecoder(it); showOptions() },
+            onSelectAspectRatioMode = {
+                aspect = it
+                ExoPlayerOptionsHelper.applyAspectRatio(surface, aspect, naturalRatio)
+                showOptions()
+            },
+            onSelectPlaybackSpeed = { speed = ExoPlayerOptionsHelper.applyPlaybackSpeed(player as? ExoPlayer, it); showOptions() },
+            onSelectAudioTrack = { ExoPlayerOptionsHelper.selectAudioTrack(player as? ExoPlayer, it); showOptions() },
+            onSelectSubtitleTrack = { ExoPlayerOptionsHelper.selectSubtitleTrack(player as? ExoPlayer, it); showOptions() },
+            onResetDefaults = {
+                aspect = AspectRatioMode.ORIGINAL
+                speed = 1f
+                changeDecoder(DecoderMode.AUTO)
+                ExoPlayerOptionsHelper.applyAspectRatio(surface, aspect, naturalRatio)
+                ExoPlayerOptionsHelper.applyPlaybackSpeed(player as? ExoPlayer, speed)
+                ExoPlayerOptionsHelper.resetTrackOverrides(player as? ExoPlayer)
+                showOptions()
+            },
+            onDismiss = { closeOptions() },
+        )
+        options.render(PlayerOptionsMenuState())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -104,6 +198,7 @@ class MoviePlayerActivity : ComponentActivity() {
             setBackgroundColor(Color.BLACK)
         }
         surface = PlayerView(this).apply {
+            id = R.id.moviePlayerView
             useController = !isSeriesMode
         }
         root.addView(
@@ -118,6 +213,7 @@ class MoviePlayerActivity : ComponentActivity() {
             buildSeriesOverlays(root)
         }
 
+        installOptions(root)
         setContentView(root)
         if (!isSeriesMode) {
             surface.requestFocus()
@@ -135,8 +231,8 @@ class MoviePlayerActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        val activePlayer = playerFactoryForTest?.invoke(this)
-            ?: ExoPlayer.Builder(this).build()
+        if (elderMode()) { decoder = DecoderMode.AUTO; aspect = AspectRatioMode.ORIGINAL; speed = 1f }
+        val activePlayer = buildPlayer()
         player = activePlayer
         surface.player = activePlayer
         surface.setCustomErrorMessage(null)
@@ -147,6 +243,7 @@ class MoviePlayerActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        if (options.isVisible()) closeOptions()
         hideControlsJob?.cancel()
         hideNoticeJob?.cancel()
         progressReportJob?.cancel()
@@ -178,6 +275,20 @@ class MoviePlayerActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (options.isVisible()) return options.dispatchKeyEvent(event)
+        if ((event.keyCode == KeyEvent.KEYCODE_SETTINGS || (!isSeriesMode && event.keyCode == KeyEvent.KEYCODE_MENU)) && !elderMode()) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                showOptions()
+                optionsJob = lifecycleScope.launch {
+                    while (isActive) {
+                        delay(1000)
+                        if (elderMode()) { closeOptions(); break }
+                        showOptions()
+                    }
+                }
+            }
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
             (event.keyCode == KeyEvent.KEYCODE_INFO || (failed && event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER))) {
             chooseLine()
@@ -260,6 +371,7 @@ class MoviePlayerActivity : ComponentActivity() {
     }
 
     private fun handleBackAction() {
+        if (options.isVisible()) return closeOptions()
         if (isEpisodeDrawerVisible()) {
             closeEpisodeDrawer()
             return
@@ -430,6 +542,11 @@ class MoviePlayerActivity : ComponentActivity() {
                 ready = false
                 position = at
                 surface.post { if (valid()) routing.onPlaybackError(id, at) }
+            }
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                if (!valid() || videoSize.height == 0) return
+                naturalRatio = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                ExoPlayerOptionsHelper.applyAspectRatio(surface, aspect, naturalRatio)
             }
             override fun onPlayerError(error: PlaybackException) = fail()
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {

@@ -208,3 +208,5 @@
 影视收藏与观看历史共用本机面板，可分别清空记录和缓存。见[续播验收](docs/testing/ticket-22.md)。
 
 点播仅自动切换已确认同作品、同年、同季集的线路。见[换线验收](docs/testing/ticket-23.md)。
+
+[高级播放菜单与解码兼容验收](docs/testing/ticket-25.md)
