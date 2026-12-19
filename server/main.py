@@ -4,12 +4,14 @@ import time
 from pathlib import Path
 
 import subscriptions
-from catalog import Catalog, Draft, Release
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, SecretStr
+
+from devices import mount_devices
+from catalog import Catalog, Draft, Release
 
 
 class Login(BaseModel):
@@ -45,6 +47,8 @@ def create_app(*, transport=subscriptions.download, interval=3600):
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
+        if request.url.path.startswith(("/v1/devices", "/v1/admin/devices")):
+            return await error(request, HTTPException(422, "请检查设备编号、上限及宽限期"))
         return await error(request, HTTPException(422, "请检查频道信息及公开播放地址"))
 
     def authenticate(
@@ -96,6 +100,7 @@ def create_app(*, transport=subscriptions.download, interval=3600):
         return catalog.publish(body, restore=revision)
 
     protected.include_router(feeds.router)
+    mount_devices(app, protected, Path(os.environ["HOMETV_DATA"]))
     api.include_router(protected)
     app.include_router(api)
     return app
