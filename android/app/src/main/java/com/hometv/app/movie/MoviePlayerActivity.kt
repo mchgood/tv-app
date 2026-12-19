@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
@@ -84,8 +85,19 @@ class MoviePlayerActivity : ComponentActivity() {
 
     private var hideControlsJob: Job? = null
     private var hideNoticeJob: Job? = null
+    private var hideSeekOverlayJob: Job? = null
     private var progressReportJob: Job? = null
     private var userPaused: Boolean = false
+    private var lastSeekAtMs: Long = 0L
+
+    // 电影与电视剧共用的底部遥控进度条与快进/快退提示浮层
+    private var seekOverlay: LinearLayout? = null
+    private var seekActionView: TextView? = null
+    private var seekTimeView: TextView? = null
+    private var seekProgressBar: ProgressBar? = null
+    private var seekHintView: TextView? = null
+    private var seriesControlTimeView: TextView? = null
+    private var seriesControlProgressBar: ProgressBar? = null
 
     fun addPlaybackObserver(observer: VodPlaybackObserver) {
         _seriesController?.addObserver(observer)
@@ -201,7 +213,8 @@ class MoviePlayerActivity : ComponentActivity() {
         }
         surface = PlayerView(this).apply {
             id = R.id.moviePlayerView
-            useController = !isSeriesMode
+            // 电影与电视剧统一使用自绘 TV 遥控进度条与快进/快退交互，避免默认触摸控制栏拦截方向键
+            useController = false
         }
         root.addView(
             surface,
@@ -214,6 +227,7 @@ class MoviePlayerActivity : ComponentActivity() {
         if (isSeriesMode) {
             buildSeriesOverlays(root)
         }
+        buildSeekOverlay(root)
 
         installOptions(root)
         setContentView(root)
@@ -248,6 +262,7 @@ class MoviePlayerActivity : ComponentActivity() {
         if (options.isVisible()) closeOptions()
         hideControlsJob?.cancel()
         hideNoticeJob?.cancel()
+        hideSeekOverlayJob?.cancel()
         progressReportJob?.cancel()
         val currentPos = savedPosition()
         cancelContent()
@@ -297,7 +312,7 @@ class MoviePlayerActivity : ComponentActivity() {
             return true
         }
         if (!isSeriesMode) {
-            return super.dispatchKeyEvent(event)
+            return handleMovieKeyEvent(event)
         }
         val keyCode = event.keyCode
         if (keyCode == KeyEvent.KEYCODE_BACK) {
@@ -310,6 +325,28 @@ class MoviePlayerActivity : ComponentActivity() {
         // 选集浮层或末集完成卡片展示时，方向键与确定键交由浮层自身焦点树处理
         if (isEpisodeDrawerVisible() || isCompletionVisible()) {
             return super.dispatchKeyEvent(event)
+        }
+
+        // 媒体快进/快退键与全屏左右方向键支持长按连续加速快进/快退
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    seekBy(VodSeekHelper.stepMsForRepeat(event.repeatCount))
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    seekBy(-VodSeekHelper.stepMsForRepeat(event.repeatCount))
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> if (!isControlsVisible()) {
+                    seekBy(VodSeekHelper.stepMsForRepeat(event.repeatCount))
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> if (!isControlsVisible()) {
+                    seekBy(-VodSeekHelper.stepMsForRepeat(event.repeatCount))
+                    return true
+                }
+            }
         }
 
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -353,9 +390,7 @@ class MoviePlayerActivity : ComponentActivity() {
                         openEpisodeDrawer()
                         return true
                     }
-                    KeyEvent.KEYCODE_DPAD_UP,
-                    KeyEvent.KEYCODE_DPAD_LEFT,
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    KeyEvent.KEYCODE_DPAD_UP -> {
                         showControls(autoHide = !userPaused)
                         btnPlayPause?.requestFocus()
                         return true
@@ -369,6 +404,54 @@ class MoviePlayerActivity : ComponentActivity() {
             }
         }
 
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleMovieKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    seekBy(VodSeekHelper.stepMsForRepeat(event.repeatCount))
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    seekBy(-VodSeekHelper.stepMsForRepeat(event.repeatCount))
+                    return true
+                }
+            }
+            if (event.repeatCount == 0) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_CENTER,
+                    KeyEvent.KEYCODE_ENTER,
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                        togglePlayPause()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        pausePlayback()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        resumePlayback()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP,
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        val title = activeMovieMetadata?.title?.takeIf { it.isNotBlank() } ?: "正在播放"
+                        showSeekOverlay(
+                            actionLabel = if (userPaused) "已暂停 · $title" else title,
+                            positionMs = savedPosition(),
+                            durationMs = currentDurationMs(),
+                            autoHide = !userPaused,
+                        )
+                        return true
+                    }
+                }
+            }
+        }
         return super.dispatchKeyEvent(event)
     }
 
@@ -514,12 +597,46 @@ class MoviePlayerActivity : ComponentActivity() {
         val current = player ?: return
         position = savedPosition()
         val duration = current.duration.coerceAtLeast(0L)
+        updateProgressUi(position, duration)
         routing.onProgressUpdated(routing.currentAttemptId, position, duration)
         seriesController?.onProgress(position, duration)
         activeMovieMetadata?.let { movie ->
             watchHistoryRecorder?.recordMovieProgress(movie = movie, workId = activeMovieWorkId ?: VodWorkId.forMovie(movie),
                 positionMs = position, durationMs = duration, force = force)
         }
+    }
+
+    private fun currentDurationMs(): Long = player?.duration?.coerceAtLeast(0L) ?: 0L
+
+    private fun seekBy(deltaMs: Long) {
+        val activePlayer = player ?: return
+        if (failed) return
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        // 连续快速按左右键时以内存最新 position 累加，防止底层播放器尚未完成上一次 seek 时重复读回旧位置
+        val basePos = if (nowMs - lastSeekAtMs < 600L) position else savedPosition()
+        val durationMs = currentDurationMs()
+        val targetPos = VodSeekHelper.computeTargetPosition(basePos, durationMs, deltaMs)
+        lastSeekAtMs = nowMs
+        position = targetPos
+        activePlayer.seekTo(targetPos)
+        routing.onProgressUpdated(routing.currentAttemptId, targetPos, durationMs)
+        _seriesController?.onProgress(targetPos, durationMs)
+        activeMovieMetadata?.let { movie ->
+            watchHistoryRecorder?.recordMovieProgress(
+                movie = movie,
+                workId = activeMovieWorkId ?: VodWorkId.forMovie(movie),
+                positionMs = targetPos,
+                durationMs = durationMs,
+                force = false,
+            )
+        }
+        updateProgressUi(targetPos, durationMs)
+        showSeekOverlay(
+            actionLabel = VodSeekHelper.formatSeekLabel(deltaMs),
+            positionMs = targetPos,
+            durationMs = durationMs,
+            autoHide = !userPaused,
+        )
     }
 
     private fun loadAttempt(command: VodLoadCommand) {
@@ -647,7 +764,13 @@ class MoviePlayerActivity : ComponentActivity() {
         _seriesController?.onPaused()
         renderPlayPauseButton()
         _seriesController?.let { renderHeader(it.currentSnapshot) }
-        showControls(autoHide = false)
+        if (isSeriesMode) {
+            showControls(autoHide = false)
+        } else {
+            val title = activeMovieMetadata?.title?.takeIf { it.isNotBlank() }
+            val pauseText = if (title != null) "已暂停 · $title" else "已暂停"
+            showSeekOverlay(actionLabel = pauseText, positionMs = pos, durationMs = dur, autoHide = false)
+        }
     }
 
     private fun resumePlayback() {
@@ -659,7 +782,12 @@ class MoviePlayerActivity : ComponentActivity() {
         _seriesController?.onPlaying()
         renderPlayPauseButton()
         _seriesController?.let { renderHeader(it.currentSnapshot) }
-        showControls(autoHide = true)
+        if (isSeriesMode) {
+            showControls(autoHide = true)
+        } else {
+            val title = activeMovieMetadata?.title?.takeIf { it.isNotBlank() } ?: "继续播放"
+            showSeekOverlay(actionLabel = title, positionMs = savedPosition(), durationMs = currentDurationMs(), autoHide = true)
+        }
     }
 
     private fun switchToNextEpisode() {
@@ -774,12 +902,35 @@ class MoviePlayerActivity : ComponentActivity() {
             )
         }
 
+        val progressRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(12))
+        }
+        val ctrlBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = 0
+            progressDrawable = getDrawable(R.drawable.bg_info_bar_progress)
+            isFocusable = false
+        }
+        val ctrlTime = TextView(this).apply {
+            text = "00:00 / 00:00"
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(dp(14), 0, 0, 0)
+        }
+        progressRow.addView(ctrlBar, LinearLayout.LayoutParams(0, dp(8), 1f))
+        progressRow.addView(ctrlTime)
+        seriesControlProgressBar = ctrlBar
+        seriesControlTimeView = ctrlTime
+
         val keyHint = TextView(this).apply {
-            text = "确定 暂停/继续 · 上下/频道键 切换剧集 · 菜单/下键 选集 · 返回 回到选集"
+            text = "←/→ 快退快进 · 确定 暂停/继续 · 上键 控制栏 · 下键/菜单 选集 · 返回 退出"
             textSize = 14f
             setTextColor(0xffcad5e6.toInt())
             setPadding(0, dp(10), 0, 0)
         }
+        controls.addView(progressRow)
         controls.addView(btnRow)
         controls.addView(keyHint)
         root.addView(
@@ -1023,10 +1174,123 @@ class MoviePlayerActivity : ComponentActivity() {
         finish()
     }
 
+    private fun buildSeekOverlay(root: FrameLayout) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isFocusable = false
+            isFocusableInTouchMode = false
+            visibility = View.GONE
+            setPadding(dp(36), dp(22), dp(36), dp(24))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(0xee040c18.toInt(), 0xcc040c18.toInt(), 0x00040c18),
+            )
+        }
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        val actionTv = TextView(this).apply {
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        val timeTv = TextView(this).apply {
+            textSize = 20f
+            setTextColor(0xff75bcff.toInt())
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.END
+        }
+        topRow.addView(actionTv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        topRow.addView(timeTv)
+
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = 0
+            progressDrawable = getDrawable(R.drawable.bg_info_bar_progress)
+            isFocusable = false
+        }
+        val hintTv = TextView(this).apply {
+            text = if (isSeriesMode) {
+                "←/→ 快退快进（长按加速） · 确定 暂停/继续 · 上键 控制栏 · 下键 选集"
+            } else {
+                "←/→ 快退快进（长按加速） · 确定 暂停/继续 · 菜单 播放设置 · 返回 退出"
+            }
+            textSize = 14f
+            setTextColor(0xffcad5e6.toInt())
+            setPadding(0, dp(10), 0, 0)
+        }
+        box.addView(topRow)
+        box.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)))
+        box.addView(hintTv)
+
+        root.addView(
+            box,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ),
+        )
+        seekOverlay = box
+        seekActionView = actionTv
+        seekTimeView = timeTv
+        seekProgressBar = bar
+        seekHintView = hintTv
+    }
+
+    private fun updateProgressUi(positionMs: Long, durationMs: Long) {
+        val formatted = if (durationMs > 0L) {
+            "${VodSeekHelper.formatTime(positionMs)} / ${VodSeekHelper.formatTime(durationMs)}"
+        } else {
+            VodSeekHelper.formatTime(positionMs)
+        }
+        val permille = VodSeekHelper.progressPermille(positionMs, durationMs)
+        seekTimeView?.text = formatted
+        seekProgressBar?.progress = permille
+        seriesControlTimeView?.text = formatted
+        seriesControlProgressBar?.progress = permille
+    }
+
+    private fun showSeekOverlay(
+        actionLabel: String,
+        positionMs: Long,
+        durationMs: Long,
+        autoHide: Boolean,
+    ) {
+        val overlay = seekOverlay ?: return
+        hideSeekOverlayJob?.cancel()
+        // 电视剧模式下独立快进条与完整控制栏互斥展示，避免底部叠压
+        if (isSeriesMode && isControlsVisible()) {
+            updateProgressUi(positionMs, durationMs)
+            showNotice(actionLabel, autoHideMs = 1_600L)
+            return
+        }
+        seekActionView?.text = actionLabel
+        updateProgressUi(positionMs, durationMs)
+        overlay.visibility = View.VISIBLE
+        if (autoHide) {
+            hideSeekOverlayJob = lifecycleScope.launch {
+                delay(SEEK_OVERLAY_AUTO_HIDE_MS)
+                if (!userPaused) {
+                    overlay.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun hideSeekOverlay() {
+        hideSeekOverlayJob?.cancel()
+        seekOverlay?.visibility = View.GONE
+    }
+
     private fun showControls(autoHide: Boolean) {
+        hideSeekOverlay()
         headerBar?.visibility = View.VISIBLE
         controlsBar?.visibility = View.VISIBLE
         renderPlayPauseButton()
+        updateProgressUi(savedPosition(), currentDurationMs())
         _seriesController?.let {
             renderHeader(it.currentSnapshot)
             renderControlStates(it.currentSnapshot)
@@ -1125,6 +1389,7 @@ class MoviePlayerActivity : ComponentActivity() {
 
         private const val AUTO_NEXT_NOTICE_MS = 3_000L
         private const val CONTROLS_AUTO_HIDE_MS = 5_000L
+        private const val SEEK_OVERLAY_AUTO_HIDE_MS = 3_000L
 
         private val seriesJson = Json { ignoreUnknownKeys = true }
         private val returnToLiveRequested = AtomicBoolean(false)
