@@ -55,3 +55,25 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 管理端沿用频道草稿和发布接口。草稿与静态配置可选顶层 `guide` 数组，最多 5000 项，按频道稳定编号关联。每项含 `channelId`、`title`（1–96 字符）、`start` 和 `end`（Unix 秒，含开始不含结束）。同频道时段不重叠。可选 `replayUrl` 是该节目独立的绝对公开播放地址，遵守频道来源白名单和无凭据限制。保存及发布均校验来源。删台同步删除关联节目，清空用空数组。编辑时保留其余草稿字段。旧编辑器省略 guide 或 playback 时沿用草稿已有值，显式传空数组或 null 分别重置节目单或播放策略。
 
 管理端按浏览器本地时间录入，电视按设备本地日历展示与今日相交的时段。仅已结束且有地址的节目提供回看。节目单随有效配置原子缓存，未配置时照常直播。原 `epg` 地址字段仍保留，本票不抓取外部 XML。
+
+## 家庭分组与差异化配置（#16）
+
+管理接口在 `/v1/admin` 下新增设备分组管理，并扩展设备归属字段（均存储于私有 `devices.db`，禁止对外静态托管）：
+
+| 方法和路径 | JSON 输入 | 成功响应 |
+| --- | --- | --- |
+| GET /v1/admin/groups | 无 | `groups` 列表（`groupId`、`name`、`overrides`、`deviceCount`） |
+| POST /v1/admin/groups | `name`、可选 `overrides` | 201，返回新建分组；重名返回 409 |
+| PUT /v1/admin/groups/{groupId} | `name`、可选 `overrides` | 200，更新名称或覆盖配置；不存在 404，重名 409 |
+| DELETE /v1/admin/groups/{groupId} | 无 | 204，删除分组并将组内设备 `groupId` 重置为 `null`（自动回退全局默认组） |
+| GET /v1/admin/devices | 无 | 每台设备新增 `groupId`（字符串或 `null`） |
+| PUT /v1/admin/devices/{deviceId} | `enabled` 与/或 `groupId`（`null` 表示移回全局默认组） | 200，返回更新后的 `deviceId`、`enabled`、`groupId` |
+
+分组覆盖配置 `overrides` 采用按项覆盖语义，未覆盖字段为 `null` 或省略，继承全局已发布配置，列表采用整项替换：
+
+- `defaultChannelId`：覆盖默认频道，写入时校验必须存在于该分组最终有效频道列表中；若后续全局重新发布删除了该频道，实时合并时自动安全回退到最终有效频道列表内的有效默认台。
+- `channels`：可选整表替换频道与播放源，支持公开或家庭受限线路（HTTP/HTTPS/RTSP/UDP/RTP、备用线路与可选请求头），绝不写入公开 `/config.json`。
+- `features`：部分字段覆盖 `elder`、`favoritesOnly`、`movies`、`series`、`search`，未指定项继承全局。
+- `family`：预留给 #28 的家庭限制覆盖字段（`blockedChannels`、`blockedCategories`、`blockedKeywords`、`pinRequired`、`pinHash`）；`pinHash` 仅存于服务端，绝不下发到公开 `/config.json` 或电视端 `GET /v1/config`。
+
+`GET /v1/config` 根据已鉴权设备当前所属分组实时合并全局已发布配置与分组覆盖配置返回。未分组或新登记设备自动继承全局配置。电视端在 `DeviceAccess` 校验通过后优先应用设备合并配置，设备服务故障、未配置、超期或被禁用时独立回退公开配置，不阻塞正常直播，且不影响本机按设备保存的开机自启偏好。Nginx `/v1/` 反向代理放行 `GET`、`POST`、`PUT`、`DELETE`（其中 `/v1/admin/` 仅对可信维护网络开放）。

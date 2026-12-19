@@ -31,6 +31,7 @@ class MainMenuOverlayController(
 ) {
     private val binding: OverlayMainMenuBinding
     private val itemViews: List<View>
+    private var visibleIndices: List<Int> = MainMenuItem.entries.indices.toList()
     private var focusedIndex: Int = 0
     private var visible: Boolean = false
 
@@ -60,6 +61,23 @@ class MainMenuOverlayController(
     }
 
     fun render(state: LiveUiState) {
+        val features = state.config?.features
+        val nextVisibleIndices = MainMenuItem.entries.indices.filter { idx ->
+            when (MainMenuItem.entries[idx]) {
+                MainMenuItem.MOVIES -> features?.movies != false
+                MainMenuItem.SERIES -> features?.series != false
+                MainMenuItem.SEARCH -> features?.search != false
+                else -> true
+            }
+        }
+        visibleIndices = nextVisibleIndices.ifEmpty { listOf(0) }
+        itemViews.forEachIndexed { idx, view ->
+            view.visibility = if (idx in visibleIndices) View.VISIBLE else View.GONE
+        }
+        if (focusedIndex !in visibleIndices) {
+            focusedIndex = visibleIndices.first()
+        }
+
         val shouldShow = state.activeOverlay == OverlayLayer.MAIN_MENU
         if (shouldShow) {
             binding.mainMenuFooterHint.text = container.context.getString(
@@ -69,7 +87,9 @@ class MainMenuOverlayController(
             if (!visible) {
                 visible = true
                 container.visibility = View.VISIBLE
-                updateFocus(0)
+                updateFocus(visibleIndices.first())
+            } else {
+                updateFocus(focusedIndex, requestViewFocus = false)
             }
         } else if (visible) {
             visible = false
@@ -78,6 +98,8 @@ class MainMenuOverlayController(
     }
 
     fun isVisible(): Boolean = visible
+
+    fun visibleItems(): List<MainMenuItem> = visibleIndices.map { MainMenuItem.entries[it] }
 
     fun getFocusedItem(): MainMenuItem = MainMenuItem.entries[focusedIndex]
 
@@ -93,12 +115,14 @@ class MainMenuOverlayController(
 
     private fun handleKeyDown(keyCode: Int, repeatCount: Int): Boolean = when (keyCode) {
         KeyEvent.KEYCODE_DPAD_UP -> {
-            updateFocus((focusedIndex - 1).coerceAtLeast(0))
+            val pos = visibleIndices.indexOf(focusedIndex).coerceAtLeast(0)
+            updateFocus(visibleIndices[(pos - 1).coerceAtLeast(0)])
             true
         }
 
         KeyEvent.KEYCODE_DPAD_DOWN -> {
-            updateFocus((focusedIndex + 1).coerceAtMost(itemViews.lastIndex))
+            val pos = visibleIndices.indexOf(focusedIndex).coerceAtLeast(0)
+            updateFocus(visibleIndices[(pos + 1).coerceAtMost(visibleIndices.lastIndex)])
             true
         }
 

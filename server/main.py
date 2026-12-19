@@ -43,6 +43,8 @@ def create_app():
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
+        if request.url.path.startswith("/v1/admin/groups"):
+            return await error(request, HTTPException(422, "请检查家庭分组名称及覆盖配置"))
         if request.url.path.startswith(("/v1/devices", "/v1/admin/devices")):
             return await error(request, HTTPException(422, "请检查设备编号、上限及宽限期"))
         return await error(request, HTTPException(422, "请检查频道信息及公开播放地址"))

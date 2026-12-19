@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import GuideEditor from "./GuideEditor.vue";
-import type { Programme } from "./api";
+import type { DeviceGroup, Programme } from "./api";
 import DevicePanel from "./DevicePanel.vue";
+import GroupsPanel from "./GroupsPanel.vue";
 import { ref } from "vue";
 import {
   ElButton,
@@ -22,6 +23,9 @@ import {
   type Channel,
 } from "./api";
 const guideEditor = ref<InstanceType<typeof GuideEditor>>();
+const groupsPanel = ref<InstanceType<typeof GroupsPanel>>();
+const devicePanel = ref<InstanceType<typeof DevicePanel>>();
+const deviceGroups = ref<DeviceGroup[]>([]);
 const guideChannel = ref("");
 function saveGuide(rows: Programme[]) {
   run(async () => {
@@ -327,7 +331,19 @@ function publish() {
       <p>
         发布后，电视刷新配置即可取得新频道。已有上次观看记录时优先恢复原频道。
       </p>
-      <DevicePanel @expired="state = undefined" />
+      <GroupsPanel
+        ref="groupsPanel"
+        :global-channels="state.channels"
+        @expired="state = undefined"
+        @changed="(items) => (deviceGroups = items)"
+        @deleted="devicePanel?.reload()"
+      />
+      <DevicePanel
+        ref="devicePanel"
+        :groups="deviceGroups"
+        @expired="state = undefined"
+        @moved="groupsPanel?.reload()"
+      />
     </main>
     <GuideEditor ref="guideEditor" :busy="busy" @save="saveGuide" />
     <el-dialog
