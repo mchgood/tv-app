@@ -89,6 +89,14 @@ def create_app():
     def publish(body: Release):
         return catalog.publish(body)
 
+    @protected.get("/releases")
+    def history():
+        return catalog.history()
+
+    @protected.post("/releases/{revision}/rollback")
+    def rollback(revision: int, body: Release):
+        return catalog.publish(body, restore=revision)
+
     mount_devices(app, protected, Path(os.environ["HOMETV_DATA"]))
     api.include_router(protected)
     app.include_router(api)
