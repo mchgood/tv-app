@@ -49,7 +49,10 @@ def test_preview_and_publish(client, tmp_path, text):
 
 def test_only_approved_feeds(client, monkeypatch):
     monkeypatch.setenv(
-        "SUBSCRIPTION_FEEDS", json.dumps({"测试": "https://127.0.0.1/feed"})
+        "SUBSCRIPTION_FEEDS",
+        json.dumps(
+            {"测试": {"url": "https://feed.example.org/list", "ip": "127.0.0.1"}}
+        ),
     )
     login(client)
     for source in ("https://unknown.invalid/feed", "测试"):
@@ -90,6 +93,11 @@ def test_scheduled_refresh(client, tmp_path, monkeypatch):
     first = login(TestClient(create_app(transport=transport)))
     result = first.post(api + "/preview", json=body).json()
     body.update(public=True, digest=result["digest"])
+    original = content
+    content = f"变更,{origin}/changed"
+    assert first.post(api + "/apply", json=body).status_code == 409
+    assert first.get(api).json()[0]["active"] is False
+    content = original
     draft = first.post(api + "/apply", json=body).json()
     news, sports = draft["channels"]
     news["name"] = "早间"
@@ -118,7 +126,7 @@ def test_scheduled_refresh(client, tmp_path, monkeypatch):
         news["url"] = origin + "/new"
         assert state == dict(edited, version=3, revision=1)
         for content, message in [(TimeoutError(), "超时"), ("无效", "格式")]:
-            wait_for(lambda s: message in s["error"])
+            wait_for(lambda s, message=message: message in s["error"])
             assert running.get(channels).json() == state
             assert file.read_bytes() == before
 
