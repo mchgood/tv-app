@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, SecretStr
 
 from devices import mount_devices
+from diagnostics import mount_diagnostics
 from catalog import Catalog, Draft, Release
 
 
@@ -45,6 +46,8 @@ def create_app():
     async def invalid(request, exc):
         if request.url.path.startswith(("/v1/devices", "/v1/admin/devices")):
             return await error(request, HTTPException(422, "请检查设备编号、上限及宽限期"))
+        if request.url.path.startswith(("/v1/diagnostics", "/v1/admin/diagnostics")):
+            return await error(request, HTTPException(422, "诊断字段不符合白名单规范"))
         return await error(request, HTTPException(422, "请检查频道信息及公开播放地址"))
 
     def authenticate(
@@ -97,7 +100,9 @@ def create_app():
     def rollback(revision: int, body: Release):
         return catalog.publish(body, restore=revision)
 
-    mount_devices(app, protected, Path(os.environ["HOMETV_DATA"]))
+    data_dir = Path(os.environ["HOMETV_DATA"])
+    mount_devices(app, protected, data_dir)
+    mount_diagnostics(app, protected, data_dir)
     api.include_router(protected)
     app.include_router(api)
     return app

@@ -8,13 +8,14 @@ import com.hometv.app.R
 import com.hometv.app.databinding.OverlaySettingsBinding
 
 /**
- * 电视端设置面板独立控制器（票据 09：设备级“开机自动启动”开关及厂商限制说明）。
+ * 电视端设置面板独立控制器（票据 09 开机自启、票据 30 远程故障诊断授权）。
  * 挂载于 activity_main 预留的 secondaryPanelContainer，与其它二级面板互不冲突。
  */
 class SettingsOverlayController(
     private val container: ViewGroup,
     private val onToggleAutoStart: () -> Unit,
     private val onClose: () -> Unit,
+    private val onToggleDiagnostics: () -> Unit = {},
 ) {
     private val binding: OverlaySettingsBinding =
         OverlaySettingsBinding.inflate(LayoutInflater.from(container.context), container, true)
@@ -25,12 +26,19 @@ class SettingsOverlayController(
         binding.settingsAutoStartItem.setOnClickListener {
             onToggleAutoStart()
         }
+        binding.settingsDiagnosticsItem.setOnClickListener {
+            onToggleDiagnostics()
+        }
         binding.settingsBackButton.setOnClickListener {
             onClose()
         }
     }
 
-    fun render(visible: Boolean, autoStartEnabled: Boolean) {
+    fun render(
+        visible: Boolean,
+        autoStartEnabled: Boolean,
+        diagnosticsEnabled: Boolean = false,
+    ) {
         val context = binding.settingsOverlayRoot.context
         binding.settingsAutoStartValue.text = if (autoStartEnabled) {
             context.getString(R.string.settings_state_enabled)
@@ -39,6 +47,14 @@ class SettingsOverlayController(
         }
         val stateColorRes = if (autoStartEnabled) R.color.accent_active else R.color.text_secondary
         binding.settingsAutoStartValue.setTextColor(ContextCompat.getColor(context, stateColorRes))
+
+        binding.settingsDiagnosticsValue.text = if (diagnosticsEnabled) {
+            context.getString(R.string.settings_state_enabled)
+        } else {
+            context.getString(R.string.settings_state_disabled)
+        }
+        val diagColorRes = if (diagnosticsEnabled) R.color.accent_active else R.color.text_secondary
+        binding.settingsDiagnosticsValue.setTextColor(ContextCompat.getColor(context, diagColorRes))
 
         if (visible) {
             container.visibility = View.VISIBLE

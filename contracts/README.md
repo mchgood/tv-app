@@ -55,3 +55,16 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 管理端沿用频道草稿和发布接口。草稿与静态配置可选顶层 `guide` 数组，最多 5000 项，按频道稳定编号关联。每项含 `channelId`、`title`（1–96 字符）、`start` 和 `end`（Unix 秒，含开始不含结束）。同频道时段不重叠。可选 `replayUrl` 是该节目独立的绝对公开播放地址，遵守频道来源白名单和无凭据限制。保存及发布均校验来源。删台同步删除关联节目，清空用空数组。编辑时保留其余草稿字段。旧编辑器省略 guide 或 playback 时沿用草稿已有值，显式传空数组或 null 分别重置节目单或播放策略。
 
 管理端按浏览器本地时间录入，电视按设备本地日历展示与今日相交的时段。仅已结束且有地址的节目提供回看。节目单随有效配置原子缓存，未配置时照常直播。原 `epg` 地址字段仍保留，本票不抓取外部 XML。
+
+## #30 远程故障诊断
+
+电视端默认关闭诊断上报（DataStore 持久化，默认 `false`），仅在设置面板中由家人明确开启“允许远程故障诊断”后，才在首帧超时、持续卡顿换线、解码异常或全线路失败时异步提交 `POST /v1/diagnostics`。未授权时绝不发起诊断请求；诊断接口超时、不可达或返回 5xx 时静默吞掉异常，不得阻塞或中断直播播放。
+
+| 方法和路径 | 鉴权与输入 | 成功响应 |
+| --- | --- | --- |
+| `POST /v1/diagnostics` | `Authorization: Bearer <设备凭据>`；严格白名单 JSON（禁止多余字段） | `202 Accepted`，返回 `accepted` 与匿名 `deviceId` |
+| `GET /v1/admin/diagnostics` | `Authorization: Bearer <管理员会话令牌>`；可选查询参数 `deviceId`（精确匹配匿名编号）、`limit`（1–200，默认 50） | `200 OK`，返回按 `occurredAtMs DESC, id DESC` 倒序排列的 `events`、`limit`、`maxStored` |
+
+允许上报的白名单字段仅限以下 12 项：`deviceId`（可选；若传入必须与当前凭据绑定的匿名设备编号一致，不匹配返回 403）、`deviceModel`、`androidVersion`、`appVersion`、`configRevision`、`configRefreshedAtMs`、`failureReason`（枚举/脱敏短码，如 `FIRST_FRAME_TIMEOUT`、`STALL_SWITCH`、`DECODER_ERROR`、`ALL_LINES_FAILED`、`NETWORK_ERROR`、`SOURCE_ERROR`、`PLAYBACK_ERROR`）、`lineId`、`decoderError`（脱敏短码）、`firstFrameMs`、`stallCount`、`occurredAtMs`。严禁上报或存储观看历史、搜索记录、频道名称、完整播放地址、查询参数、Token/凭据、Authorization 头或 PIN。
+
+服务端使用 `extra="forbid"` 拒绝任何白名单之外的字段（返回 422 且错误体不回显敏感输入），并对所有文本字段二次脱敏清洗（剥离 `http(s)://`、`rtsp://`、`rtmp://`、`udp://`、`rtp://`、`mms://`、`file://`、查询串、认证头及 `token/password/secret/pin` 等片段）。无效或未登记设备凭据返回 401，已禁用设备返回 403 `DEVICE_DISABLED`。事件持久化于数据卷 `diagnostics.db`（禁止对外静态托管），并强制保留上限（默认最近 2000 条）防止占满存储。Nginx 显式放行 `POST /v1/diagnostics` 并限制请求体大小（16 KB）与禁用缓存。

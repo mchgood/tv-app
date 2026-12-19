@@ -63,6 +63,7 @@ class CachedConfigRepository(
                     _configState.value = ConfigState.Ready(
                         config = usable.config,
                         source = ConfigSource.CACHE,
+                        refreshedAtMs = usable.updatedAtMs,
                     )
                 }
                 usable
@@ -108,6 +109,7 @@ class CachedConfigRepository(
         _configState.value = ConfigState.Ready(
             config = fallback.config,
             source = ConfigSource.CACHE,
+            refreshedAtMs = fallback.updatedAtMs,
         )
         true
     }
@@ -148,6 +150,7 @@ class CachedConfigRepository(
             _configState.value = ConfigState.Ready(
                 config = newRecord.config,
                 source = ConfigSource.NETWORK,
+                refreshedAtMs = newRecord.updatedAtMs,
             )
             RefreshResult.Updated(newRecord.config.revision)
         }

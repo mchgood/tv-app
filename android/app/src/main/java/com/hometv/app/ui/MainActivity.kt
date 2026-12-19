@@ -20,6 +20,9 @@ import com.hometv.app.config.FileConfigCacheStore
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.RemoteConfigValidator
 import com.hometv.app.databinding.ActivityMainBinding
+import com.hometv.app.diagnostics.DataStoreDiagnosticsConsentStore
+import com.hometv.app.diagnostics.DiagnosticsConsentStore
+import com.hometv.app.diagnostics.PlaybackDiagnosticsReporter
 import com.hometv.app.model.Channel
 import com.hometv.app.playback.DefaultLivePlaybackCoordinator
 import com.hometv.app.playback.LivePlaybackCoordinator
@@ -52,6 +55,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playbackCoordinator: LivePlaybackCoordinator
     private lateinit var playbackLifecycleController: PlaybackLifecycleController
     private lateinit var autoStartManager: AutoStartManager
+    private lateinit var diagnosticsConsentStore: DiagnosticsConsentStore
+    private var diagnosticsReporter: PlaybackDiagnosticsReporter? = null
     private lateinit var viewModel: LiveViewModel
     private lateinit var errorOverlayController: ErrorOverlayController
     private lateinit var channelInfoBarController: ChannelInfoBarController
@@ -64,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var backPressHandler: BackPressHandler
     private var consumeCenterUpFromOverlay: Boolean = false
     private var latestAutoStartEnabled: Boolean = DataStoreAutoStartPreferences.DEFAULT_AUTO_START_ENABLED
+    private var latestDiagnosticsEnabled: Boolean = DataStoreDiagnosticsConsentStore.DEFAULT_CONSENT_ENABLED
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -76,6 +82,9 @@ class MainActivity : AppCompatActivity() {
         val configRepository = resolveConfigRepository(container)
         autoStartManager = container.autoStartManager
             ?: AutoStartManager(this, DataStoreAutoStartPreferences.create(this))
+        diagnosticsConsentStore = container.diagnosticsConsentStore
+            ?: DataStoreDiagnosticsConsentStore.create(this)
+        diagnosticsReporter = container.diagnosticsReporter
         livePlayer = container.livePlayerFactory()
         livePlayer.attachSurface(binding.playerView)
 
@@ -83,6 +92,9 @@ class MainActivity : AppCompatActivity() {
             player = livePlayer,
             scope = lifecycleScope,
             lineHistoryStore = container.lineHistoryStore,
+            onDiagnosticEvent = { event ->
+                diagnosticsReporter?.reportAsync(event)
+            },
         )
         viewModel = LiveViewModel(
             configRepository = configRepository,
@@ -130,6 +142,7 @@ class MainActivity : AppCompatActivity() {
             container = binding.secondaryPanelContainer,
             onToggleAutoStart = { toggleAutoStart() },
             onClose = { viewModel.setOverlay(OverlayLayer.NONE) },
+            onToggleDiagnostics = { toggleDiagnosticsConsent() },
         )
 
         mainMenuOverlayController = MainMenuOverlayController(
@@ -466,6 +479,7 @@ class MainActivity : AppCompatActivity() {
                         settingsOverlayController.render(
                             visible = state.activeOverlay == OverlayLayer.SETTINGS,
                             autoStartEnabled = latestAutoStartEnabled,
+                            diagnosticsEnabled = latestDiagnosticsEnabled,
                         )
                         renderDigitInput(state.digitInput)
                         renderToast(state.toastMessage)
@@ -477,6 +491,17 @@ class MainActivity : AppCompatActivity() {
                         settingsOverlayController.render(
                             visible = viewModel.uiState.value.activeOverlay == OverlayLayer.SETTINGS,
                             autoStartEnabled = enabled,
+                            diagnosticsEnabled = latestDiagnosticsEnabled,
+                        )
+                    }
+                }
+                launch {
+                    diagnosticsConsentStore.consentEnabled.collect { enabled ->
+                        latestDiagnosticsEnabled = enabled
+                        settingsOverlayController.render(
+                            visible = viewModel.uiState.value.activeOverlay == OverlayLayer.SETTINGS,
+                            autoStartEnabled = latestAutoStartEnabled,
+                            diagnosticsEnabled = enabled,
                         )
                     }
                 }
@@ -492,11 +517,28 @@ class MainActivity : AppCompatActivity() {
             settingsOverlayController.render(
                 visible = viewModel.uiState.value.activeOverlay == OverlayLayer.SETTINGS,
                 autoStartEnabled = result.enabled,
+                diagnosticsEnabled = latestDiagnosticsEnabled,
             )
             if (result.restrictedBySystem) {
                 viewModel.showToast(
                     message = getString(R.string.settings_auto_start_restricted_toast),
                     autoDismissMs = LiveViewModel.DEFAULT_AUTO_DISMISS_TOAST_MS,
+                )
+            }
+        }
+    }
+
+    private fun toggleDiagnosticsConsent() {
+        val targetEnabled = !latestDiagnosticsEnabled
+        lifecycleScope.launch {
+            runCatching {
+                diagnosticsConsentStore.setConsentEnabled(targetEnabled)
+            }.onSuccess {
+                latestDiagnosticsEnabled = targetEnabled
+                settingsOverlayController.render(
+                    visible = viewModel.uiState.value.activeOverlay == OverlayLayer.SETTINGS,
+                    autoStartEnabled = latestAutoStartEnabled,
+                    diagnosticsEnabled = targetEnabled,
                 )
             }
         }
