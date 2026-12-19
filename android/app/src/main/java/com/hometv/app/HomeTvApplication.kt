@@ -15,10 +15,15 @@ import com.hometv.app.config.RemoteConfigValidator
 import com.hometv.app.favorites.ChannelFavoritesStore
 import com.hometv.app.favorites.DataStoreChannelFavoritesStore
 import com.hometv.app.favorites.InMemoryChannelFavoritesStore
+import com.hometv.app.playback.DataStoreLineHistoryStore
+import com.hometv.app.playback.InMemoryLineHistoryStore
+import com.hometv.app.playback.LineHistoryStore
 import com.hometv.app.player.DefaultMediaSourceFactoryProvider
 import com.hometv.app.player.ExoLivePlayer
 import com.hometv.app.player.LivePlayer
 import com.hometv.app.player.MediaSourceFactoryProvider
+import com.hometv.app.power.AutoStartManager
+import com.hometv.app.power.DataStoreAutoStartPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +43,8 @@ class AppContainer(
     val channelMemoryStore: ChannelMemoryStore = InMemoryChannelMemoryStore(),
     val channelFavoritesStore: ChannelFavoritesStore = InMemoryChannelFavoritesStore(),
     val configCacheStore: ConfigCacheStore? = null,
+    val autoStartManager: AutoStartManager? = null,
+    val lineHistoryStore: LineHistoryStore = InMemoryLineHistoryStore(),
 )
 
 class HomeTvApplication : Application() {
@@ -70,6 +77,11 @@ class HomeTvApplication : Application() {
         val mediaSourceFactoryProvider = DefaultMediaSourceFactoryProvider(this, okHttp)
         val channelMemoryStore = DataStoreChannelMemoryStore(this)
         val channelFavoritesStore = DataStoreChannelFavoritesStore(this)
+        val autoStartManager = AutoStartManager(
+            context = this,
+            preferences = DataStoreAutoStartPreferences.create(this),
+        )
+        val lineHistoryStore = DataStoreLineHistoryStore(this)
         AppContainer(
             okHttpClient = okHttp,
             configEndpointProvider = endpointProvider,
@@ -79,6 +91,8 @@ class HomeTvApplication : Application() {
             channelMemoryStore = channelMemoryStore,
             channelFavoritesStore = channelFavoritesStore,
             configCacheStore = cacheStore,
+            autoStartManager = autoStartManager,
+            lineHistoryStore = lineHistoryStore,
         )
     }
 

@@ -26,6 +26,12 @@
     <string name="toast_favorited">已收藏</string>
     <string name="toast_unfavorited">已取消收藏</string>
 
+    <!-- 换台信息栏文案 -->
+    <string name="info_bar_logo_content_desc">频道台标</string>
+    <string name="info_bar_next_prefix">接下来</string>
+    <string name="info_bar_next_with_time">接下来 %1$s</string>
+    <string name="info_bar_remote_hint">↑ ↓ 换台　·　确定 频道列表　·　← 主菜单</string>
+
     <!-- 主菜单与双栏频道列表 -->
     <string name="main_menu_footer_hint">→ 或返回 回到直播 · %1$s</string>
     <string name="channel_list_title">频道列表</string>
@@ -40,4 +46,14 @@
     <string name="favorites_empty_message">暂无收藏频道，长按确定键可收藏</string>
     <string name="favorites_action_browse_all">查看全部频道</string>
     <string name="favorites_footer_hint">确定 选台 · 长按确定 取消收藏 · 返回 关闭</string>
+
+    <!-- 设置面板（票据 09：开机自启与厂商限制提示） -->
+    <string name="settings_title">设置</string>
+    <string name="settings_back_hint">按返回键回到直播</string>
+    <string name="settings_auto_start_title">开机自动启动</string>
+    <string name="settings_state_enabled">已开启</string>
+    <string name="settings_state_disabled">已关闭</string>
+    <string name="settings_auto_start_hint">开机自启受部分电视厂商系统限制，关闭或受限时可从桌面手动打开</string>
+    <string name="settings_auto_start_restricted_toast">当前电视系统限制应用修改自启，仍可从桌面手动打开</string>
+    <string name="settings_action_back_to_live">返回直播</string>
 </resources>
