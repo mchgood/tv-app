@@ -1,6 +1,8 @@
 import os
 import json
 import httpx
+from urllib.parse import urlsplit
+import subscriptions
 from typing import Literal
 
 from fastapi import HTTPException
@@ -70,7 +72,83 @@ def published_sources(db, revision, restore):
     ]
 
 
+def source_preview(text, existing):
+    """仅解析公开点播接口，预览不访问列表中的地址，也不修改草稿。"""
+    try:
+        data = json.loads(text.lstrip("\ufeff"))
+    except (ValueError, RecursionError):
+        raise HTTPException(422, "请提供有效的片源 JSON") from None
+    if isinstance(data, list):
+        data = {"sources": data}
+    if not isinstance(data, dict) or not any(
+        isinstance(data.get(k), list) for k in ("sources", "sites", "liveSources", "lives")
+    ):
+        raise HTTPException(422, "未找到 LibreTV 或 TVBox 源列表")
+    if any(not isinstance(data.get(k, []), list) for k in ("sources", "sites", "liveSources", "lives")):
+        raise HTTPException(422, "片源列表格式有误")
+    seen = {row.url.rstrip("/") for row in existing}
+    result = []
+    skipped = dict(duplicate=0, unsupported=0, blocked=0, unapproved=0,
+                   live=len(data.get("liveSources", [])) + len(data.get("lives", [])))
+    origins = set(os.environ["PUBLIC_ORIGINS"].split(","))
+    for kind in ("sources", "sites"):
+        for item in data.get(kind, []):
+            if not isinstance(item, dict):
+                skipped["unsupported"] += 1
+                continue
+            url = item.get("url" if kind == "sources" else "api")
+            if not isinstance(url, str) or len(url) > 2048:
+                skipped["unsupported"] += 1
+                continue
+            url = url.strip()
+            name = item.get("name") or ""
+            if not isinstance(name, str) or len(name) > 64 or not name.isprintable():
+                skipped["unsupported"] += 1
+                continue
+            if item.get("isAdult") or item.get("enabled") is False or any(
+                term in name.lower() for term in ("成人", "色情", "情色", "18+", "adult", "porn")
+            ):
+                skipped["blocked"] += 1
+                continue
+            if kind == "sites":
+                site_type = str(item.get("type", 0))
+                if (item.get("searchable") in (False, "0")
+                    or not (site_type == "1" or (site_type == "0" and "/api.php/provide/vod" in url))):
+                    skipped["unsupported"] += 1
+                    continue
+            try:
+                Channel.public_url(url)
+                parsed = urlsplit(url)
+                _ = parsed.port
+                if not parsed.hostname or parsed.path.lower().endswith((".jar", ".js", ".py", ".xml", ".json")):
+                    raise ValueError
+            except ValueError:
+                skipped["unsupported"] += 1
+                continue
+            if f"{parsed.scheme}://{parsed.netloc}" not in origins:
+                skipped["unapproved"] += 1
+                continue
+            key = url.rstrip("/")
+            if key in seen:
+                skipped["duplicate"] += 1
+                continue
+            seen.add(key)
+            result.append(dict(name=name.strip() or parsed.hostname[:64], url=url))
+    return dict(items=result, skipped=skipped)
+
+
 def register_movies(router, catalog):
+    @router.post("/catalogs/preview")
+    def preview(body: subscriptions.Preview):
+        if bool(body.text) == bool(body.source):
+            raise HTTPException(422, "请选择一个订阅或粘贴片源 JSON")
+        text = body.text or subscriptions.fetch(body.source, subscriptions.download)
+        with catalog.transaction() as db:
+            if body.version != catalog.read(db).version:
+                raise HTTPException(409, "草稿已变化，请刷新后重试")
+            existing = read_sources(db)
+        return source_preview(text, existing)
+
     @router.post("/catalogs/check")
     def check(source: MovieSource):
         check_origin(source)

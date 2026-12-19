@@ -46,7 +46,7 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 
 沿用维护者鉴权、公开地址限制与频道草稿版本。GET `/v1/admin/catalogs` 读取 `{version,catalogs}`，PUT 同结构整体保存，返回更新后的频道草稿。每项含 32 位小写十六进制 id、name、kind（cms 或 json）、url、public（须为 true）、enabled。最多 16 项，禁止带查询参数、凭据或令牌。POST `/v1/admin/catalogs/check` 接收单项，对获准来源发起无重定向 GET，返回 count，仅表示列表格式与记录数。
 
-发布仅下发启用项 `catalogs:[{id,name,type,endpoint}]`，type 对应 kind。无片库可省略。苹果 CMS 向 endpoint 追加 ac=detail，读取 list 中的 vod_name、vod_pic、vod_actor、vod_content、vod_play_url（单片的「标签$地址」，多线路以 $$$ 分隔，跳过含 # 的多集线路）。自定义 JSON 返回 `{"movies":[{"title":"片名","poster":"/cover.jpg","actors":"演员","summary":"简介","url":"/film.mp4"}]}`。地址以接口为基准解析，仅 HTTP(S)，应使用公开 MP4 或 HLS。电视并行请求首批列表，每接口限 2 MiB、6 秒、最多展示 100 部，不执行远程插件。
+发布仅下发启用项 `catalogs:[{id,name,type,endpoint}]`，type 对应 kind。无片库可省略。苹果 CMS 向 endpoint 追加 ac=detail，读取 list 中的 vod_name、vod_pic、vod_actor、vod_content、vod_play_url（单片的「标签$地址」，多线路以 $$$ 分隔，跳过含 # 的多集线路）。自定义 JSON 返回 `{"movies":[{"title":"片名","poster":"/cover.jpg","actors":"演员","summary":"简介","url":"/film.mp4"}]}`。地址以接口为基准解析，仅 HTTP(S)，应使用公开 MP4 或 HLS。点播选片时按需查询，每接口限 2 MiB、8 秒、最多解析 100 部，不执行远程插件。
 
 ## 频道编排与版本恢复（#11、#14）
 
@@ -77,11 +77,13 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 
 ## 影视分类、筛选与排序元数据（#20）
 
-在 #18 片库协议基础上，电视端可选解析以下用于海报墙筛选与排序的字段（缺失或格式异常时安全降级，不影响片单展示与播放）：
+电影和电视剧海报墙直接读取豆瓣移动端的 subject_collection，电影使用 movie_hot_gaia，电视剧使用 tv_hot，各取首批 40 条。推荐记录只提供展示元数据，禁止将推荐条目页作为播放链接。选片后才向片库发送 wd 片名查询，苹果 CMS 同时指定 ac=detail。匹配作品必须同年、同类型、规范化片名一致，并再次应用家庭过滤。推荐请求失败不回退片库首页。公开配置格式不变。
+
+在 #18 片库协议基础上，电视端可选解析以下片库元数据字段（缺失或格式异常时安全降级，不影响片单展示与播放）：
 
 - **苹果 CMS（`type: "cms"`）**：类型优先读取 `vod_class`（按常见分隔符拆分为多标签），缺失时回退 `type_name`；地区读取 `vod_area`；年份读取 `vod_year`（提取 1900–2100 有效四位年份）；更新时间优先读取 `vod_time`，缺失时回退 `vod_time_add`（兼容标准日期时间与秒/毫秒 Unix 时间戳）；热度优先读取 `vod_hits`（及周/月/日点击），缺失时回退 `vod_score`/`vod_douban_score`。
 - **自定义 JSON（`type: "json"`）**：电影读取 `movies`，电视剧读取 `series`（或 `items`）。类型兼容 `categories`/`genres`/`category`/`genre`/`type`（数组或分隔字符串）；地区兼容 `area`/`region`；年份读取 `year`；更新时间兼容 `updatedAt`/`updated_at`/`updateTime`/`time`；热度兼容 `popularity`/`hits`/`hot`/`score`/`rating`。
-- 筛选选项由当前已加载片库动态汇总去重后排序（年份新到旧，类型与地区确定性排序）；排序支持**最近更新**与**热度**两种稳定模式，筛选无匹配时保留筛选栏焦点并可一键重置。
+- 筛选选项由当前豆瓣推荐动态汇总去重后排序（年份新到旧，类型与地区确定性排序）；排序支持**豆瓣推荐**与**评分**两种稳定模式，筛选无匹配时保留筛选栏焦点并可一键重置。
 
 ## 播放源健康检测（#13）
 
@@ -160,3 +162,17 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 - `release`：`revision`（当前已发布公开配置版本）、`draftVersion`（当前草稿版本）、`draftChannelCount`、`publishedChannelCount`、`hasUnpublishedChanges`（是否还有未发布修改，含草稿版本变更或降级顺位未重新发布）与 `appUpdate`（已发布 APK 的 `versionCode`、`versionName`、`mode`、`size`，未发布为 `null`）。
 
 电视端公开配置与设备接口协议不变。
+
+### LibreTV 点播源列表预览
+
+维护者使用 `POST /v1/admin/catalogs/preview`，提交当前草稿 `version`，以及 `text`（最多 900000 字符的 JSON 文本）或 `source`（部署者核准的订阅名）二选一。版本过期返回 409。预览不写草稿，不探测候选接口。返回 `items:[{name,url}]` 和 `skipped`，后者按 duplicate、unsupported、blocked、unapproved、live 分别统计重复、格式不支持、内容过滤、来源未批准和未导入直播条目。
+
+按 [LibreTV 源列表说明](https://github.com/LibreSpark/LibreTV#订阅格式libretv-sourcelist-json) 读取 sources 或裸数组，也读取 TVBox sites 中可搜索的 type 1 接口，以及 type 0 或缺省类型且路径含 /api.php/provide/vod 的接口。仅接入已批准的公开 CMS 地址，不执行插件或抓取详情页。忽略地址末尾斜杠去重，包括已停用的草稿片库。选中项经维护者确认后通过原有 PUT 接口追加到草稿，最多共 16 项。发布和回滚协议不变。
+
+### 片源订阅与候选接口
+
+以下接口均需维护者登录。订阅记录独立于频道、片库草稿和发布版本。订阅刷新不会写入电视配置。
+
+- GET `/v1/admin/source-feeds` 返回 refreshing 和 feeds。每条包含 name、url、checked（上次检查的 Unix 秒，0 表示待刷新）、error。成功后还包含 children、resolved 和 items。候选项含 kind（cms/live）、name、url、approved（来源是否获准）、ms（从服务器请求到读取完成的毫秒数，-1 表示失败，null 表示未测）。刷新失败保留上次快照，旧快照不参与一键预览。
+- POST 同路径接收 `[{name,url}]`，最多登记 40 条。相同名称及地址重复提交无副作用，名称或地址冲突返回 409。POST `/source-feeds/remove`（同一管理前缀）接收单个 name、url，移除订阅，不影响已导入的片库。
+- POST `/v1/admin/source-feeds/refresh` 异步刷新，重复启动返回 409。通过 GET 查询完成情况。每 6 小时运行，取一层多仓子项，最多 128 个不同子仓，每份文档每组最多检查 500 个条目，每个入口最多展示 300 项，每轮最多探测 160 个接口。仅对已批准且探测通过的点播接口提供批量预览，仍经片库草稿保存与发布。直播候选由维护者另行核验，不覆盖原有频道。

@@ -41,7 +41,7 @@ const navItems: { id: Section; label: string }[] = [
   { id: "channels", label: "直播频道" },
   { id: "subscriptions", label: "订阅刷新" },
   { id: "health", label: "播放源检测" },
-  { id: "catalogs", label: "电影片库" },
+  { id: "catalogs", label: "影视源管理" },
   { id: "updates", label: "应用更新" },
   { id: "groups", label: "家庭分组" },
   { id: "devices", label: "设备管理" },

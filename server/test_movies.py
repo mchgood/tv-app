@@ -61,3 +61,58 @@ def test_probe(client, monkeypatch):
             assert probe("https://other.invalid/cms") == 422
         finally:
             server.shutdown()
+
+
+def test_libretv_preview(client, tmp_path):
+    origin = "https://tv.example.org"
+    body = dict(version=0, text=json.dumps(dict(
+        sources=[
+            dict(url=origin + "/a", detail=origin, name="甲"),
+            dict(url=origin + "/a/"),
+            dict(url=origin + "/adult", isAdult=True),
+            dict(url=origin + "/bad?token=private"),
+            dict(url="https://other.invalid/vod"),
+        ],
+        sites=[
+            dict(api=origin + "/api.php/provide/vod"),
+            dict(api=origin + "/b", type=1, searchable=0),
+            dict(api=origin + "/c", type=3),
+        ],
+        liveSources=[dict(url=origin + "/live.m3u")],
+    )))
+    preview = path + "/preview"
+    assert client.post(preview, json=body).status_code == 401
+    login(client)
+    result = client.post(preview, json=body)
+    assert result.status_code == 200
+    assert "private" not in result.text
+    assert result.json()["skipped"] == dict(
+        duplicate=1, unsupported=3, blocked=1, unapproved=1, live=1
+    )
+    entries = result.json()["items"]
+    assert [item["name"] for item in entries] == ["甲", "tv.example.org"]
+    assert client.get(path).json() == dict(version=0, catalogs=[])
+    row = channel() | entries[0] | dict(kind="cms", enabled=False)
+    client.put(path, json=dict(version=0, catalogs=[row])).raise_for_status()
+    assert client.post(preview, json=body).status_code == 409
+    result = client.post(preview, json=dict(body, version=1)).json()
+    assert result["items"] == entries[1:]
+    assert result["skipped"]["duplicate"] == 2
+    assert not (tmp_path / "public/config.json").exists()
+
+
+def test_catalog_feed_preview(client, monkeypatch):
+    import subscriptions
+
+    login(client)
+    preview = path + "/preview"
+    for text in ("{}", "null", "bad", '{"sources":42}'):
+        assert client.post(preview, json=dict(text=text, version=0)).status_code == 422
+    body = dict(version=0, source="测试订阅")
+    assert client.post(preview, json=body).status_code == 422
+    monkeypatch.setenv("SUBSCRIPTION_FEEDS", json.dumps({
+        "测试订阅": dict(url="https://feed.example.org/list", ip="1.1.1.1")
+    }))
+    monkeypatch.setattr(subscriptions, "download", lambda *args: '[{"url":"https://tv.example.org/test"}]')
+    assert len(client.post(preview, json=body).json()["items"]) == 1
+    assert client.post(preview, json=dict(body, text="[]")).status_code == 422

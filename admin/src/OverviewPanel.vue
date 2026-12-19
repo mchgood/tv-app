@@ -391,7 +391,7 @@ watch(
           >播放源检测</el-button
         >
         <el-button size="small" @click="emit('navigate', 'catalogs')"
-          >电影片库</el-button
+          >影视源管理</el-button
         >
         <el-button size="small" @click="emit('navigate', 'updates')"
           >应用更新</el-button

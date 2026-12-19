@@ -17,6 +17,7 @@ from dashboard import register_dashboard
 from devices import mount_devices
 from diagnostics import mount_diagnostics
 from movies import register_movies
+from source_feeds import SourceFeeds
 from updates import register_updates
 
 
@@ -38,6 +39,7 @@ def create_app(
         raise RuntimeError("请设置至少 16 字节的维护密码")
     catalog = Catalog(Path(os.environ["HOMETV_DATA"]))
     feeds = subscriptions.Subscriptions(catalog, transport, interval)
+    sources = SourceFeeds(catalog)
     monitor = health.HealthMonitor(
         catalog,
         probe=probe,
@@ -50,6 +52,7 @@ def create_app(
     async def lifespan(app):
         async with AsyncExitStack() as stack:
             await stack.enter_async_context(feeds.lifespan(app))
+            await stack.enter_async_context(sources.lifespan())
             await stack.enter_async_context(monitor.lifespan(app))
             yield
 
@@ -129,6 +132,7 @@ def create_app(
         return catalog.publish(body)
 
     register_movies(protected, catalog)
+    sources.register(protected)
 
     @protected.get("/releases")
     def history():
