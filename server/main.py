@@ -74,6 +74,8 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request, exc):
+        if request.url.path.startswith("/v1/admin/groups"):
+            return await error(request, HTTPException(422, "请检查家庭分组名称及覆盖配置"))
         if request.url.path == "/v1/admin/updates":
             return await error(request, HTTPException(422, "请检查应用版本号、名称、更新说明和安装包"))
         if request.url.path.startswith(("/v1/devices", "/v1/admin/devices")):

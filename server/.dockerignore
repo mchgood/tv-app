@@ -3,6 +3,7 @@
 !catalog.py
 !requirements.txt
 !devices.py
+!groups.py
 !movies.py
 !updates.py
 !subscriptions.py

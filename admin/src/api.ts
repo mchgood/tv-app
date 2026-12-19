@@ -82,6 +82,47 @@ export interface Draft {
   revision: number;
   defaultChannelId: string | null;
 }
+export interface GroupChannel {
+  id: string;
+  name: string;
+  url: string;
+  group?: string;
+  number?: number;
+  logo?: string;
+  backups?: string[];
+  headers?: Record<string, string>;
+}
+export interface FeatureOverrides {
+  elder?: boolean | null;
+  favoritesOnly?: boolean | null;
+  movies?: boolean | null;
+  series?: boolean | null;
+  search?: boolean | null;
+}
+export interface FamilyOverrides {
+  blockedChannels?: string[] | null;
+  blockedCategories?: string[] | null;
+  blockedKeywords?: string[] | null;
+  pinRequired?: boolean | null;
+  hasPin?: boolean;
+}
+export interface GroupOverrides {
+  defaultChannelId?: string | null;
+  channels?: GroupChannel[] | null;
+  features?: FeatureOverrides | null;
+  family?: FamilyOverrides | null;
+}
+export interface DeviceGroup {
+  groupId: string;
+  name: string;
+  overrides: GroupOverrides;
+  deviceCount: number;
+}
+export interface DeviceItem {
+  deviceId: string;
+  enabled: boolean;
+  groupId: string | null;
+}
 let token = "";
 export async function request<T>(
   path: string,
@@ -96,7 +137,12 @@ export async function request<T>(
         : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
-    body: body instanceof FormData ? body : JSON.stringify(body),
+    body:
+      body instanceof FormData
+        ? body
+        : body !== undefined
+          ? JSON.stringify(body)
+          : undefined,
   });
   if (response.status === 401) token = "";
   if (!response.ok) {

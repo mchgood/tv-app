@@ -41,6 +41,7 @@ import com.hometv.app.update.UpdateService
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -93,6 +94,7 @@ class MainActivity : AppCompatActivity() {
             externalScope = lifecycleScope,
             channelMemoryStore = container.channelMemoryStore,
             favoritesStore = container.channelFavoritesStore,
+            deviceConfigFlow = container.deviceAccess?.configs() ?: flowOf(null),
         )
         playbackLifecycleController = PlaybackLifecycleController(
             onSuspendPlayback = { viewModel.onHostStop() },
