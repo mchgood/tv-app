@@ -24,6 +24,12 @@ import com.hometv.app.config.RemoteConfigValidator
 import com.hometv.app.favorites.ChannelFavoritesStore
 import com.hometv.app.favorites.DataStoreChannelFavoritesStore
 import com.hometv.app.favorites.InMemoryChannelFavoritesStore
+import com.hometv.app.history.DataStoreVodFavoritesStore
+import com.hometv.app.history.DataStoreWatchHistoryStore
+import com.hometv.app.history.InMemoryVodFavoritesStore
+import com.hometv.app.history.InMemoryWatchHistoryStore
+import com.hometv.app.history.VodFavoritesStore
+import com.hometv.app.history.WatchHistoryStore
 import com.hometv.app.playback.DataStoreLineHistoryStore
 import com.hometv.app.playback.InMemoryLineHistoryStore
 import com.hometv.app.playback.LineHistoryStore
@@ -61,6 +67,8 @@ class AppContainer(
     val searchHistoryStore: SearchHistoryStore = InMemorySearchHistoryStore(),
     val diagnosticsConsentStore: DiagnosticsConsentStore? = null,
     val diagnosticsReporter: PlaybackDiagnosticsReporter? = null,
+    val watchHistoryStore: WatchHistoryStore = InMemoryWatchHistoryStore(),
+    val vodFavoritesStore: VodFavoritesStore = InMemoryVodFavoritesStore(),
 )
 
 class HomeTvApplication : Application() {
@@ -123,6 +131,8 @@ class HomeTvApplication : Application() {
             httpClient = okHttp,
             scope = appScope,
         )
+        val watchHistoryStore = DataStoreWatchHistoryStore(this)
+        val vodFavoritesStore = DataStoreVodFavoritesStore(this)
         AppContainer(
             okHttpClient = okHttp,
             configEndpointProvider = endpointProvider,
@@ -138,6 +148,8 @@ class HomeTvApplication : Application() {
             deviceAccess = deviceAccess,
             diagnosticsConsentStore = diagnosticsConsentStore,
             diagnosticsReporter = diagnosticsReporter,
+            watchHistoryStore = watchHistoryStore,
+            vodFavoritesStore = vodFavoritesStore,
         )
     }
 

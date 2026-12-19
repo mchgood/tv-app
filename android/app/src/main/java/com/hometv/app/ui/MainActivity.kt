@@ -166,6 +166,15 @@ class MainActivity : AppCompatActivity() {
                     onOpenMovies = { com.hometv.app.movie.MovieDialog(this, it).show() },
                     onOpenSeries = { com.hometv.app.movie.SeriesDialog(this, it).show() },
                     onOpenSearch = { catalogs -> openSearchDialog(catalogs) },
+                    onOpenHistory = {
+                        com.hometv.app.ui.overlay.showLibrary(this, container) { type, title ->
+                            val config = viewModel.uiState.value.config
+                            config != null && config.catalogs.isNotEmpty() &&
+                                (if (type == com.hometv.app.history.VodMediaType.MOVIE) config.features.movies else config.features.series) &&
+                                config.family?.blockedKeywords.orEmpty().none { title.contains(it, true) } &&
+                                config.family?.blockedCategories.orEmpty().isEmpty()
+                        }
+                    },
                     onOpenSettings = { viewModel.setOverlay(OverlayLayer.SETTINGS) },
                 )
             },

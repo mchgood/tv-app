@@ -343,13 +343,14 @@ class LiveViewModel(
      * - 电影 / 电视剧 / 搜索：有可用片库且功能开启时打开对应浮层，浏览期间不中断直播；
      * - 我的收藏：直接打开本机收藏浮层；
      * - 设置：优先调用回调打开设置面板，未接入时友好提示且不中断直播；
-     * - 观看历史：未交付阶段给出友好中文提示，不中断直播。
+     * - 观看历史：打开本机记录，不中断直播。
      */
     fun onMainMenuItemSelected(
         item: MainMenuItem,
         onOpenMovies: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
         onOpenSeries: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
         onOpenSearch: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
+        onOpenHistory: (() -> Unit)? = null,
         onOpenSettings: (() -> Unit)? = null,
     ) {
         when (item) {
@@ -385,7 +386,10 @@ class LiveViewModel(
             MainMenuItem.FAVORITES -> openFavorites()
 
             MainMenuItem.HISTORY -> {
-                showToast(NO_HISTORY_MESSAGE, autoDismissMs = toastDurationMs)
+                if (onOpenHistory != null) {
+                    closeOverlay()
+                    onOpenHistory()
+                } else showToast(NO_HISTORY_MESSAGE, autoDismissMs = toastDurationMs)
             }
 
             MainMenuItem.SETTINGS -> {

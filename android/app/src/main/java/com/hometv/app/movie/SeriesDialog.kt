@@ -268,7 +268,10 @@ class SeriesDialog(
             }
         }
         infoColumn.addView(
-            quickPlayButton,
+            LinearLayout(context).apply {
+                addView(quickPlayButton)
+                addView(com.hometv.app.ui.overlay.favoriteButton(host, com.hometv.app.history.VodFavoriteItem.fromSeries(drama)))
+            },
             LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,

@@ -24,7 +24,12 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.hometv.app.HomeTvApplication
 import com.hometv.app.R
+import com.hometv.app.history.VodMediaType
+import com.hometv.app.history.VodWorkId
+import com.hometv.app.history.WatchHistoryRecord
+import com.hometv.app.history.WatchHistoryRecorder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,6 +50,10 @@ class MoviePlayerActivity : ComponentActivity() {
     private lateinit var surface: PlayerView
     private var player: Player? = null
     private var position: Long = 0L
+    private var pendingInitialSeekMs: Long = -1L
+    private var activeMovieMetadata: Movie? = null
+    private var activeMovieWorkId: String? = null
+    private var watchHistoryRecorder: WatchHistoryRecorder? = null
 
     private var _seriesController: SeriesPlaybackController? = null
     val seriesController: SeriesPlaybackController?
@@ -86,7 +95,12 @@ class MoviePlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        position = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L).coerceAtLeast(0L)
+        pendingInitialSeekMs = if (position > 0L) position else -1L
         initSeriesControllerFromIntent()
+        if (!isSeriesMode) {
+            initMovieMetadataFromIntent()
+        }
 
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -129,6 +143,7 @@ class MoviePlayerActivity : ComponentActivity() {
         surface.player = activePlayer
         surface.setCustomErrorMessage(null)
 
+        attachWatchHistoryRecorder()
         if (isSeriesMode) {
             bindSeriesPlayer(activePlayer)
         } else {
@@ -143,7 +158,23 @@ class MoviePlayerActivity : ComponentActivity() {
         val currentPos = player?.currentPosition?.coerceAtLeast(0L) ?: position
         val currentDuration = player?.duration?.coerceAtLeast(0L) ?: 0L
         position = currentPos
-        _seriesController?.onProgress(currentPos, currentDuration)
+        val controller = _seriesController
+        if (controller != null) {
+            controller.onProgress(currentPos, currentDuration)
+            watchHistoryRecorder?.flushSeriesSnapshot(controller.currentSnapshot)
+        } else {
+            activeMovieMetadata?.let { movie ->
+                watchHistoryRecorder?.recordMovieProgress(
+                    movie = movie,
+                    workId = activeMovieWorkId ?: VodWorkId.forMovie(movie),
+                    positionMs = currentPos,
+                    durationMs = currentDuration,
+                    force = true,
+                    blocking = true,
+                )
+            }
+        }
+        detachWatchHistoryRecorder()
         surface.player = null
         player?.release()
         player = null
@@ -246,12 +277,52 @@ class MoviePlayerActivity : ComponentActivity() {
         )
         val startPos = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L).coerceAtLeast(0L)
         position = startPos
+        pendingInitialSeekMs = if (startPos > 0L) startPos else -1L
         _seriesController = SeriesPlaybackController(
             series = series,
             initialSeasonNumber = seasonNum,
             initialEpisodeNumber = epNum,
             initialPositionMs = startPos,
         )
+    }
+
+    private fun initMovieMetadataFromIntent() {
+        val url = intent.getStringExtra("url")?.takeIf { it.isNotBlank() } ?: return
+        val title = intent.getStringExtra(EXTRA_MOVIE_TITLE)?.takeIf { it.isNotBlank() } ?: return
+        val yearExtra = intent.getIntExtra(EXTRA_MOVIE_YEAR, -1)
+        val movie = Movie(
+            title = title,
+            poster = intent.getStringExtra(EXTRA_MOVIE_POSTER),
+            actors = intent.getStringExtra(EXTRA_MOVIE_ACTORS).orEmpty(),
+            summary = intent.getStringExtra(EXTRA_MOVIE_SUMMARY).orEmpty(),
+            url = url,
+            year = yearExtra.takeIf { it in 1900..2100 },
+        )
+        activeMovieMetadata = movie
+        activeMovieWorkId = intent.getStringExtra(EXTRA_MOVIE_WORK_ID)?.takeIf { it.isNotBlank() }
+            ?: VodWorkId.forMovie(movie)
+    }
+
+    private fun attachWatchHistoryRecorder() {
+        val store = (application as? HomeTvApplication)?.appContainer?.watchHistoryStore ?: return
+        detachWatchHistoryRecorder()
+        val recorder = WatchHistoryRecorder(
+            watchHistoryStore = store,
+            seriesMetadataProvider = { seriesId ->
+                _seriesController?.series?.takeIf { it.id == seriesId }
+            },
+        )
+        watchHistoryRecorder = recorder
+        if (isSeriesMode) {
+            VodPlaybackObserverRegistry.register(recorder)
+        }
+    }
+
+    private fun detachWatchHistoryRecorder() {
+        watchHistoryRecorder?.let { recorder ->
+            VodPlaybackObserverRegistry.unregister(recorder)
+        }
+        watchHistoryRecorder = null
     }
 
     private fun bindMoviePlayer(activePlayer: Player) {
@@ -261,7 +332,61 @@ class MoviePlayerActivity : ComponentActivity() {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_ENDED) finish()
+                when (state) {
+                    Player.STATE_READY -> {
+                        val seekTarget = pendingInitialSeekMs
+                        if (seekTarget > 0L) {
+                            pendingInitialSeekMs = -1L
+                            activePlayer.seekTo(seekTarget)
+                        }
+                        val pos = activePlayer.currentPosition.coerceAtLeast(0L)
+                        val dur = activePlayer.duration.coerceAtLeast(0L)
+                        position = pos
+                        activeMovieMetadata?.let { movie ->
+                            watchHistoryRecorder?.recordMovieProgress(
+                                movie = movie,
+                                workId = activeMovieWorkId ?: VodWorkId.forMovie(movie),
+                                positionMs = pos,
+                                durationMs = dur,
+                                force = true,
+                            )
+                        }
+                    }
+                    Player.STATE_ENDED -> {
+                        val dur = activePlayer.duration.coerceAtLeast(0L)
+                        val pos = if (dur > 0L) dur else activePlayer.currentPosition.coerceAtLeast(0L)
+                        position = pos
+                        activeMovieMetadata?.let { movie ->
+                            watchHistoryRecorder?.recordMovieProgress(
+                                movie = movie,
+                                workId = activeMovieWorkId ?: VodWorkId.forMovie(movie),
+                                positionMs = pos,
+                                durationMs = dur,
+                                force = true,
+                                blocking = true,
+                            )
+                        }
+                        finish()
+                    }
+                    else -> Unit
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying && activePlayer.playbackState == Player.STATE_READY) {
+                    val pos = activePlayer.currentPosition.coerceAtLeast(0L)
+                    val dur = activePlayer.duration.coerceAtLeast(0L)
+                    position = pos
+                    activeMovieMetadata?.let { movie ->
+                        watchHistoryRecorder?.recordMovieProgress(
+                            movie = movie,
+                            workId = activeMovieWorkId ?: VodWorkId.forMovie(movie),
+                            positionMs = pos,
+                            durationMs = dur,
+                            force = true,
+                        )
+                    }
+                }
             }
         })
         try {
@@ -271,9 +396,34 @@ class MoviePlayerActivity : ComponentActivity() {
             )
             activePlayer.prepare()
             activePlayer.play()
+            startMovieProgressReporter()
         } catch (_: IllegalStateException) {
             // 未打包的媒体协议可能在创建播放源时同步失败。
             surface.setCustomErrorMessage("无法播放此格式，请按返回键重新选择")
+        }
+    }
+
+    private fun startMovieProgressReporter() {
+        val movie = activeMovieMetadata ?: return
+        val workId = activeMovieWorkId ?: VodWorkId.forMovie(movie)
+        progressReportJob?.cancel()
+        progressReportJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(1_000L)
+                val activePlayer = player ?: continue
+                if (activePlayer.isPlaying) {
+                    val pos = activePlayer.currentPosition.coerceAtLeast(0L)
+                    val dur = activePlayer.duration.coerceAtLeast(0L)
+                    position = pos
+                    watchHistoryRecorder?.recordMovieProgress(
+                        movie = movie,
+                        workId = workId,
+                        positionMs = pos,
+                        durationMs = dur,
+                        force = false,
+                    )
+                }
+            }
         }
     }
 
@@ -295,6 +445,15 @@ class MoviePlayerActivity : ComponentActivity() {
                         renderHeader(controller.currentSnapshot)
                     }
                     Player.STATE_READY -> {
+                        val seekTarget = pendingInitialSeekMs
+                        if (seekTarget > 0L) {
+                            pendingInitialSeekMs = -1L
+                            activePlayer.seekTo(seekTarget)
+                        }
+                        val pos = activePlayer.currentPosition.coerceAtLeast(0L)
+                        val dur = activePlayer.duration.coerceAtLeast(0L)
+                        position = pos
+                        controller.onProgress(pos, dur)
                         if (activePlayer.playWhenReady) {
                             userPaused = false
                             controller.onPlaying()
@@ -334,6 +493,7 @@ class MoviePlayerActivity : ComponentActivity() {
         val activePlayer = player ?: return
         val snapshot = controller.currentSnapshot
         position = startPositionMs.coerceAtLeast(0L)
+        pendingInitialSeekMs = if (position > 0L) position else -1L
         surface.setCustomErrorMessage(null)
         hideCompletionOverlay()
         renderHeader(snapshot)
@@ -388,7 +548,11 @@ class MoviePlayerActivity : ComponentActivity() {
     private fun pausePlayback() {
         val activePlayer = player ?: return
         userPaused = true
+        val pos = activePlayer.currentPosition.coerceAtLeast(0L)
+        val dur = activePlayer.duration.coerceAtLeast(0L)
+        position = pos
         activePlayer.pause()
+        _seriesController?.onProgress(pos, dur)
         _seriesController?.onPaused()
         renderPlayPauseButton()
         _seriesController?.let { renderHeader(it.currentSnapshot) }
@@ -877,6 +1041,12 @@ class MoviePlayerActivity : ComponentActivity() {
         const val EXTRA_SEASON_NUMBER = "com.hometv.app.EXTRA_SEASON_NUMBER"
         const val EXTRA_EPISODE_NUMBER = "com.hometv.app.EXTRA_EPISODE_NUMBER"
         const val EXTRA_START_POSITION_MS = "com.hometv.app.EXTRA_START_POSITION_MS"
+        const val EXTRA_MOVIE_WORK_ID = "com.hometv.app.EXTRA_MOVIE_WORK_ID"
+        const val EXTRA_MOVIE_TITLE = "com.hometv.app.EXTRA_MOVIE_TITLE"
+        const val EXTRA_MOVIE_YEAR = "com.hometv.app.EXTRA_MOVIE_YEAR"
+        const val EXTRA_MOVIE_POSTER = "com.hometv.app.EXTRA_MOVIE_POSTER"
+        const val EXTRA_MOVIE_ACTORS = "com.hometv.app.EXTRA_MOVIE_ACTORS"
+        const val EXTRA_MOVIE_SUMMARY = "com.hometv.app.EXTRA_MOVIE_SUMMARY"
 
         private const val AUTO_NEXT_NOTICE_MS = 3_000L
         private const val CONTROLS_AUTO_HIDE_MS = 5_000L
@@ -886,6 +1056,21 @@ class MoviePlayerActivity : ComponentActivity() {
 
         /** 仅用于 Robolectric 单元测试注入受控播放内核，默认 null 使用真实 ExoPlayer。 */
         internal var playerFactoryForTest: ((Context) -> Player)? = null
+
+        fun createMovieIntent(
+            context: Context,
+            movie: Movie,
+            startPositionMs: Long = 0L,
+            workId: String = VodWorkId.forMovie(movie),
+        ): Intent = Intent(context, MoviePlayerActivity::class.java)
+            .putExtra("url", movie.url)
+            .putExtra(EXTRA_MOVIE_WORK_ID, workId)
+            .putExtra(EXTRA_MOVIE_TITLE, movie.title)
+            .putExtra(EXTRA_MOVIE_YEAR, movie.year ?: -1)
+            .putExtra(EXTRA_MOVIE_POSTER, movie.poster)
+            .putExtra(EXTRA_MOVIE_ACTORS, movie.actors)
+            .putExtra(EXTRA_MOVIE_SUMMARY, movie.summary)
+            .putExtra(EXTRA_START_POSITION_MS, startPositionMs.coerceAtLeast(0L))
 
         fun createSeriesIntent(
             context: Context,
@@ -898,6 +1083,54 @@ class MoviePlayerActivity : ComponentActivity() {
             .putExtra(EXTRA_SEASON_NUMBER, seasonNumber)
             .putExtra(EXTRA_EPISODE_NUMBER, episodeNumber)
             .putExtra(EXTRA_START_POSITION_MS, startPositionMs.coerceAtLeast(0L))
+
+        /**
+         * 根据观看历史记录构造续播 Intent：
+         * - 电视剧恢复原季号、原集号与上次观看进度；
+         * - 电影恢复原播放地址、元数据与上次观看进度。
+         */
+        fun createResumeIntent(
+            context: Context,
+            record: WatchHistoryRecord,
+        ): Intent? {
+            val resumePos = record.resolveResumePositionMs()
+            return when (record.mediaType) {
+                VodMediaType.SERIES -> {
+                    val series = record.seriesSnapshot ?: return null
+                    val targetSeason = record.seasonNumber
+                        ?.takeIf { series.findSeason(it) != null }
+                        ?: series.defaultSeason().seasonNumber
+                    val seasonObj = series.findSeason(targetSeason) ?: series.defaultSeason()
+                    val targetEpisode = record.episodeNumber
+                        ?.takeIf { seasonObj.findEpisode(it) != null }
+                        ?: seasonObj.episodes.first().episodeNumber
+                    createSeriesIntent(
+                        context = context,
+                        series = series,
+                        seasonNumber = targetSeason,
+                        episodeNumber = targetEpisode,
+                        startPositionMs = resumePos,
+                    )
+                }
+                VodMediaType.MOVIE -> {
+                    val playUrl = record.playUrl?.takeIf { it.isNotBlank() } ?: return null
+                    val movie = Movie(
+                        title = record.title,
+                        poster = record.poster,
+                        actors = record.actors,
+                        summary = record.summary,
+                        url = playUrl,
+                        year = record.year,
+                    )
+                    createMovieIntent(
+                        context = context,
+                        movie = movie,
+                        startPositionMs = resumePos,
+                        workId = record.workId,
+                    )
+                }
+            }
+        }
 
         internal fun consumeReturnToLiveRequest(): Boolean =
             returnToLiveRequested.getAndSet(false)
