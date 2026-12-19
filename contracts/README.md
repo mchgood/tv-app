@@ -116,3 +116,11 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 - `family`：预留给 #28 的家庭限制覆盖字段（`blockedChannels`、`blockedCategories`、`blockedKeywords`、`pinRequired`、`pinHash`）；`pinHash` 仅存于服务端，绝不下发到公开 `/config.json` 或电视端 `GET /v1/config`。
 
 `GET /v1/config` 根据已鉴权设备当前所属分组实时合并全局已发布配置与分组覆盖配置返回。未分组或新登记设备自动继承全局配置。电视端在 `DeviceAccess` 校验通过后优先应用设备合并配置，设备服务故障、未配置、超期或被禁用时独立回退公开配置，不阻塞正常直播，且不影响本机按设备保存的开机自启偏好。Nginx `/v1/` 反向代理放行 `GET`、`POST`、`PUT`、`DELETE`（其中 `/v1/admin/` 仅对可信维护网络开放）。
+
+## 电视剧片库与分集格式（#19）
+
+沿用 #18 已发布的片库列表 `catalogs:[{id,name,type,endpoint}]` 与限流安全策略（6 秒超时、禁止重定向、2 MiB 上限、仅 HTTP(S)、禁止凭据与远程插件，每库最多读取 100 部）。电影与电视剧按类型及分集结构严格分离，禁止将缺失集号的线路误合并到任何剧集或自动顺延编号：
+
+- **苹果 CMS（`type="cms"`）**：向 `endpoint` 追加 `ac=detail`，读取 `list` 中剧集条目（含 `vod_name`、`vod_year`、`vod_pic`、`vod_actor`、`vod_content`、`vod_play_from`、`vod_play_url`，可选 `vod_season`）。`vod_play_url` 按 `$$$` 拆分多条线路组，组内按 `#` 拆分分集项，每项格式为 `标签$地址`；仅识别带明确正整数集号的标签（如 `第01集`、`第2季第04集`、`EP03`、`S02E05`、`01`、`08-重逢`），丢弃“高清”“正片”等无集号片段。各季按季号升序、每季分集按集号升序，同季同集保留多条播放线路。
+- **自定义 JSON（`type="json"`）**：读取顶层 `series` 数组，每项含 `title`（必填）、可选 `id`、`year`、`poster`、`actors`、`summary`，支持单季平铺 `episodes` 或多季 `seasons:[{season,title,episodes}]`。每个分集须包含正整数 `episode`（兼容 `episodeNumber`/`number`）及至少一条有效 `url` 或 `lines:[{id,label,url}]`。
+- **点播播放状态扩展点**：电视端 `SeriesPlaybackController` 与 `VodPlaybackObserver` / `VodPlaybackObserverRegistry` 暴露当前作品标识、季号、集号、线路列表、播放阶段（`VodPlaybackPhase`）与进度回调，供后续 #22（观看历史续播）与 #23（点播换源）直接挂载。

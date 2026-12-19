@@ -340,13 +340,15 @@ class LiveViewModel(
     /**
      * 主菜单 7 项点击分发：
      * - 电视直播：关闭主菜单回到直播；
+     * - 电影 / 电视剧：有可用片库且功能开启时打开对应海报墙，浏览期间不中断直播；
      * - 我的收藏：直接打开本机收藏浮层；
      * - 设置：优先调用回调打开设置面板，未接入时友好提示且不中断直播；
-     * - 电视剧 / 搜索 / 观看历史：P2 阶段给出友好中文提示，不中断直播。
+     * - 搜索 / 观看历史：未交付阶段给出友好中文提示，不中断直播。
      */
     fun onMainMenuItemSelected(
         item: MainMenuItem,
         onOpenMovies: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
+        onOpenSeries: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
         onOpenSettings: (() -> Unit)? = null,
     ) {
         when (item) {
@@ -360,7 +362,15 @@ class LiveViewModel(
                     onOpenMovies(config.catalogs)
                 }
             }
-            MainMenuItem.SERIES,
+            MainMenuItem.SERIES -> {
+                val config = uiState.value.config
+                if (config == null || !config.features.series || config.catalogs.isEmpty() || onOpenSeries == null) {
+                    showToast("暂无可用电视剧片库")
+                } else {
+                    closeOverlay()
+                    onOpenSeries(config.catalogs)
+                }
+            }
             MainMenuItem.SEARCH -> {
                 showToast(VOD_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
             }
