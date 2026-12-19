@@ -169,8 +169,8 @@ class ChannelListOverlayController(
     private fun handleKeyUp(keyCode: Int): Boolean = when (keyCode) {
         KeyEvent.KEYCODE_DPAD_CENTER,
         KeyEvent.KEYCODE_ENTER -> {
-            if (model.state.focusedColumn == ChannelListColumn.CHANNELS) {
-                centerKeyDetector.onKeyUp {
+            centerKeyDetector.onKeyUp {
+                if (model.state.focusedColumn == ChannelListColumn.CHANNELS) {
                     handleConfirmResult(model.confirmFocused())
                 }
             }

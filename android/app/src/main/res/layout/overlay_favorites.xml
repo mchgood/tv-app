@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 我的收藏侧栏浮层（悬浮于直播画面左侧不中断播放，深色底+白字+蓝框焦点，支持空态引导进入全部频道） -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/favoritesOverlayRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/transparent">
+
+    <LinearLayout
+        android:id="@+id/favoritesPanel"
+        android:layout_width="@dimen/favorites_panel_width"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="@color/bg_side_panel"
+        android:orientation="vertical"
+        android:padding="@dimen/side_panel_padding">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:contentDescription="@string/favorites_panel_title"
+                android:src="@drawable/ic_menu_star" />
+
+            <TextView
+                android:id="@+id/favoritesPanelTitle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:text="@string/favorites_panel_title"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_panel_title"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/favoritesRecycler"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:overScrollMode="never"
+                android:padding="4dp"
+                android:scrollbars="none" />
+
+            <LinearLayout
+                android:id="@+id/favoritesEmptyContainer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="16dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/favoritesEmptyMessage"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:lineSpacingExtra="6dp"
+                    android:text="@string/favorites_empty_message"
+                    android:textColor="@color/text_empty"
+                    android:textSize="@dimen/text_body" />
+
+                <Button
+                    android:id="@+id/favoritesBrowseAllButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="24dp"
+                    android:background="@drawable/bg_side_item"
+                    android:focusable="true"
+                    android:minHeight="@dimen/button_min_height"
+                    android:paddingLeft="@dimen/button_padding_h"
+                    android:paddingTop="@dimen/button_padding_v"
+                    android:paddingRight="@dimen/button_padding_h"
+                    android:paddingBottom="@dimen/button_padding_v"
+                    android:text="@string/favorites_action_browse_all"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="@dimen/text_body" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/favoritesFooterHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/favorites_footer_hint"
+            android:textColor="@color/text_hint"
+            android:textSize="@dimen/text_hint" />
+    </LinearLayout>
+</FrameLayout>

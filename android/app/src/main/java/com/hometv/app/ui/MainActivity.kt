@@ -31,6 +31,7 @@ import com.hometv.app.ui.input.CenterKeyLongPressDetector
 import com.hometv.app.ui.overlay.ChannelInfoBarController
 import com.hometv.app.ui.overlay.ChannelListOverlayController
 import com.hometv.app.ui.overlay.ErrorOverlayController
+import com.hometv.app.ui.overlay.FavoritesOverlayController
 import com.hometv.app.ui.overlay.MainMenuOverlayController
 import com.hometv.app.ui.overlay.SettingsOverlayController
 import kotlinx.coroutines.launch
@@ -51,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var channelInfoBarController: ChannelInfoBarController
     private lateinit var mainMenuOverlayController: MainMenuOverlayController
     private lateinit var channelListOverlayController: ChannelListOverlayController
+    private lateinit var favoritesOverlayController: FavoritesOverlayController
     private lateinit var settingsOverlayController: SettingsOverlayController
     private lateinit var liveCenterKeyDetector: CenterKeyLongPressDetector
     private lateinit var backPressHandler: BackPressHandler
@@ -81,6 +83,7 @@ class MainActivity : AppCompatActivity() {
             playbackCoordinator = playbackCoordinator,
             externalScope = lifecycleScope,
             channelMemoryStore = container.channelMemoryStore,
+            favoritesStore = container.channelFavoritesStore,
         )
         playbackLifecycleController = PlaybackLifecycleController(
             onSuspendPlayback = { viewModel.onHostStop() },
@@ -113,7 +116,7 @@ class MainActivity : AppCompatActivity() {
             onItemSelected = { item ->
                 viewModel.onMainMenuItemSelected(
                     item = item,
-                    onOpenFavorites = null, // 预留供票据 04 接入我的收藏页
+                    onOpenFavorites = { viewModel.openFavorites() },
                     onOpenSettings = { viewModel.setOverlay(OverlayLayer.SETTINGS) },
                 )
             },
@@ -126,6 +129,15 @@ class MainActivity : AppCompatActivity() {
             onChannelSelected = { channel -> viewModel.selectChannelFromList(channel) },
             onDismiss = { viewModel.closeOverlay() },
             onChannelLongPress = { channel -> onChannelLongPressed(channel) },
+        )
+
+        favoritesOverlayController = FavoritesOverlayController(
+            container = binding.secondaryPanelContainer,
+            scope = lifecycleScope,
+            onChannelSelected = { channel -> viewModel.selectChannelFromList(channel) },
+            onChannelLongPress = { channel -> onChannelLongPressed(channel) },
+            onOpenAllChannels = { viewModel.openChannelList() },
+            onDismiss = { viewModel.closeOverlay() },
         )
 
         observeUiState()
@@ -141,6 +153,7 @@ class MainActivity : AppCompatActivity() {
         consumeCenterUpFromOverlay = false
         liveCenterKeyDetector.cancel()
         channelListOverlayController.cancelPendingGestures()
+        favoritesOverlayController.cancelPendingGestures()
         playbackLifecycleController.onHostStop()
         super.onStop()
     }
@@ -149,6 +162,7 @@ class MainActivity : AppCompatActivity() {
         channelInfoBarController.clear()
         liveCenterKeyDetector.cancel()
         channelListOverlayController.cancelPendingGestures()
+        favoritesOverlayController.cancelPendingGestures()
         playbackLifecycleController.unregister(this)
         livePlayer.detachSurface()
         playbackCoordinator.release()
@@ -162,6 +176,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             liveCenterKeyDetector.cancel()
             channelListOverlayController.cancelPendingGestures()
+            favoritesOverlayController.cancelPendingGestures()
         }
     }
 
@@ -174,6 +189,7 @@ class MainActivity : AppCompatActivity() {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 liveCenterKeyDetector.cancel()
                 channelListOverlayController.cancelPendingGestures()
+                favoritesOverlayController.cancelPendingGestures()
                 handleBackPressed(state)
             }
             return true
@@ -198,6 +214,7 @@ class MainActivity : AppCompatActivity() {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 liveCenterKeyDetector.cancel()
                 channelListOverlayController.cancelPendingGestures()
+                favoritesOverlayController.cancelPendingGestures()
                 viewModel.cancelDigitInput()
                 val target = if (state.activeOverlay == OverlayLayer.SETTINGS) {
                     OverlayLayer.NONE
@@ -226,6 +243,15 @@ class MainActivity : AppCompatActivity() {
 
         if (state.activeOverlay == OverlayLayer.CHANNEL_LIST) {
             if (channelListOverlayController.dispatchKeyEvent(event)) {
+                return true
+            }
+            if (isNavigationOrLiveControlKey(keyCode)) {
+                return true
+            }
+        }
+
+        if (state.activeOverlay == OverlayLayer.FAVORITES) {
+            if (favoritesOverlayController.dispatchKeyEvent(event)) {
                 return true
             }
             if (isNavigationOrLiveControlKey(keyCode)) {
@@ -360,18 +386,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * 全屏长按确定键扩展点（650ms）：预留供票据 04 接入切换当前频道收藏。
+     * 全屏长按确定键（650ms）：切换当前正在观看频道的本机收藏状态并弹出反馈，不触发短按列表。
      */
     private fun onLiveCenterLongPressed() {
-        // 票据 04 将在此调用 FavoriteRepository 切换当前频道收藏
+        viewModel.toggleCurrentChannelFavorite()
     }
 
     /**
-     * 双栏频道列表右栏长按确定键扩展点（650ms）：预留供票据 04 接入切换焦点频道收藏。
+     * 双栏频道列表右栏 / 我的收藏面板长按确定键（650ms）：切换焦点频道本机收藏状态并同步星标与列表。
      */
-    @Suppress("UNUSED_PARAMETER")
     private fun onChannelLongPressed(channel: Channel) {
-        // 票据 04 将在此调用 FavoriteRepository 切换指定频道收藏
+        viewModel.toggleChannelFavorite(channel)
     }
 
     private fun isNavigationOrLiveControlKey(keyCode: Int): Boolean = when (keyCode) {
@@ -406,6 +431,7 @@ class MainActivity : AppCompatActivity() {
                         channelInfoBarController.render(state)
                         mainMenuOverlayController.render(state)
                         channelListOverlayController.render(state)
+                        favoritesOverlayController.render(state)
                         settingsOverlayController.render(
                             visible = state.activeOverlay == OverlayLayer.SETTINGS,
                             autoStartEnabled = latestAutoStartEnabled,

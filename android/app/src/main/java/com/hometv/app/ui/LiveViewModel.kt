@@ -8,6 +8,8 @@ import com.hometv.app.channel.DigitInputBuffer
 import com.hometv.app.config.ConfigRepository
 import com.hometv.app.config.ConfigState
 import com.hometv.app.config.RefreshTrigger
+import com.hometv.app.favorites.ChannelFavoritesStore
+import com.hometv.app.favorites.InMemoryChannelFavoritesStore
 import com.hometv.app.model.Channel
 import com.hometv.app.model.ProgramGuideInfo
 import com.hometv.app.model.RemoteConfig
@@ -34,6 +36,7 @@ class LiveViewModel(
     externalScope: CoroutineScope? = null,
     private val initialChannelSelector: ((RemoteConfig) -> Channel?)? = null,
     private val channelMemoryStore: ChannelMemoryStore? = null,
+    private val favoritesStore: ChannelFavoritesStore = InMemoryChannelFavoritesStore(),
     private val channelNavigator: ChannelNavigator = ChannelNavigator(),
     private val switchDebounceMs: Long = DEFAULT_SWITCH_DEBOUNCE_MS,
     digitConfirmDelayMs: Long = DigitInputBuffer.DEFAULT_CONFIRM_DELAY_MS,
@@ -48,6 +51,7 @@ class LiveViewModel(
     private val _activeNonErrorOverlay = MutableStateFlow(OverlayLayer.NONE)
     private val _toastMessage = MutableStateFlow<String?>(null)
     private val _selectedChannel = MutableStateFlow<Channel?>(null)
+    private val _favoriteChannelIds = MutableStateFlow<Set<String>>(emptySet())
     private val digitInputBuffer = DigitInputBuffer(
         scope = scope,
         confirmDelayMs = digitConfirmDelayMs,
@@ -83,8 +87,9 @@ class LiveViewModel(
                 baseFlow,
                 _selectedChannel,
                 digitInputBuffer.input,
+                _favoriteChannelIds,
                 channelInfoBarTimer.isVisible,
-            ) { base, selectedChannel, digitInput, infoBarVisible ->
+            ) { base, selectedChannel, digitInput, favoriteIds, infoBarVisible ->
                 buildUiState(
                     configState = base.configState,
                     playbackState = base.playbackState,
@@ -92,10 +97,19 @@ class LiveViewModel(
                     toast = base.toast,
                     selectedChannel = selectedChannel,
                     digitInput = digitInput,
+                    favoriteChannelIds = favoriteIds,
                     infoBarTimerVisible = infoBarVisible,
                 )
             }.collect { snapshot ->
                 _uiState.value = snapshot
+            }
+        }
+
+        scope.launch {
+            runCatching {
+                favoritesStore.favoriteChannelIds.collect { ids ->
+                    _favoriteChannelIds.value = ids
+                }
             }
         }
 
@@ -225,6 +239,41 @@ class LiveViewModel(
     }
 
     /**
+     * 打开“我的收藏”面板（不中断当前直播）。
+     */
+    fun openFavorites() {
+        if (_uiState.value.errorOverlay != null) return
+        digitInputBuffer.clear()
+        channelInfoBarTimer.hide()
+        _activeNonErrorOverlay.value = OverlayLayer.FAVORITES
+    }
+
+    /**
+     * 切换当前正在观看频道的本机收藏状态，并弹出清晰中文反馈。
+     */
+    fun toggleCurrentChannelFavorite() {
+        val current = _uiState.value.currentChannel ?: return
+        toggleChannelFavorite(current)
+    }
+
+    /**
+     * 切换指定频道的本机收藏状态，并弹出清晰中文反馈（绝不向远端上传）。
+     */
+    fun toggleChannelFavorite(channel: Channel) {
+        scope.launch {
+            val nowFavorited = runCatching {
+                favoritesStore.toggleFavorite(channel.id)
+            }.getOrNull() ?: return@launch
+            val message = if (nowFavorited) {
+                formatFavoritedMessage(channel.name)
+            } else {
+                formatUnfavoritedMessage(channel.name)
+            }
+            showToast(message, autoDismissMs = toastDurationMs)
+        }
+    }
+
+    /**
      * 关闭当前导航浮层回到全屏直播（不中断当前直播）。
      */
     fun closeOverlay() {
@@ -278,7 +327,7 @@ class LiveViewModel(
                 if (onOpenFavorites != null) {
                     onOpenFavorites()
                 } else {
-                    showToast(FAVORITES_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
+                    openFavorites()
                 }
             }
 
@@ -516,6 +565,7 @@ class LiveViewModel(
         toast: String?,
         selectedChannel: Channel?,
         digitInput: String,
+        favoriteChannelIds: Set<String>,
         infoBarTimerVisible: Boolean,
     ): LiveUiState {
         val config = (configState as? ConfigState.Ready)?.config
@@ -581,6 +631,7 @@ class LiveViewModel(
             errorOverlay = errorOverlay,
             toastMessage = toast,
             digitInput = digitInput,
+            favoriteChannelIds = favoriteChannelIds,
             infoBarVisible = effectiveInfoBarVisible,
             currentProgramGuide = programGuide,
         )
@@ -610,5 +661,9 @@ class LiveViewModel(
         const val FAVORITES_COMING_SOON_MESSAGE = "收藏功能即将上线"
         const val SETTINGS_COMING_SOON_MESSAGE = "设置功能即将上线"
         const val NO_PROGRAM_GUIDE_MESSAGE = "暂无节目单"
+
+        fun formatFavoritedMessage(channelName: String): String = "已收藏 $channelName"
+
+        fun formatUnfavoritedMessage(channelName: String): String = "已取消收藏 $channelName"
     }
 }
