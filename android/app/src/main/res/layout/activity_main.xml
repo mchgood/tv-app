@@ -106,6 +106,27 @@
         android:id="@+id/errorOverlayRoot"
         layout="@layout/overlay_error" />
 
+    <!-- 右上角数字键换台回显浮层 -->
+    <TextView
+        android:id="@+id/digitInputView"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="@dimen/digit_overlay_margin_top"
+        android:layout_marginEnd="@dimen/digit_overlay_margin_end"
+        android:background="@drawable/bg_toast_capsule"
+        android:fontFamily="sans-serif-medium"
+        android:minWidth="88dp"
+        android:gravity="center"
+        android:paddingLeft="24dp"
+        android:paddingTop="10dp"
+        android:paddingRight="24dp"
+        android:paddingBottom="10dp"
+        android:textColor="@color/text_primary"
+        android:textSize="@dimen/text_digit_input"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- 底部居中轻提示胶囊 -->
     <TextView
         android:id="@+id/toastView"
