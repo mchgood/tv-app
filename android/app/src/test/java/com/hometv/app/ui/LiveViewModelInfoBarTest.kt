@@ -234,6 +234,11 @@ class LiveViewModelInfoBarTest {
         assertEquals("晨间", info?.currentProgram)
         assertEquals(50, info?.progressPercent)
         assertEquals("新闻", info?.nextProgram)
+        assertEquals(java.text.SimpleDateFormat("HH:mm").format(java.util.Date(200_000L)), info?.nextStartTime)
+        val schedule = requireNotNull(vm.uiState.value.config).schedule
+        assertFalse(schedule.today("nature", 150).first().canReplay(200))
+        assertEquals("新闻", schedule.info("nature", 200)?.currentProgram)
+        assertNull(schedule.info("nature", 300))
     }
 
     private fun kotlinx.coroutines.test.TestScope.createViewModel(

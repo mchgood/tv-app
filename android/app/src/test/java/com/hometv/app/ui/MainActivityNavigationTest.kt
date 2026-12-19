@@ -63,8 +63,12 @@ class MainActivityNavigationTest {
     fun `右键查看已播节目确认回看返回直播`() {
         val now = System.currentTimeMillis() / 1000
         val guide = """
-            "guide":[{"channelId":"nature","title":"早间","start":${now-60},"end":$now,
-            "replayUrl":"https://demo.invalid/replay.m3u8"}],
+            "guide":[
+              {"channelId":"nature","title":"早间","start":${now - 60},"end":$now,
+               "replayUrl":"https://demo.invalid/replay.m3u8"},
+              {"channelId":"nature","title":"当前","start":$now,"end":${now + 3600},
+               "replayUrl":"https://demo.invalid/future.m3u8"}
+            ],
         """
         server.enqueue(MockResponse().setBody(fourChannelConfig("nature").replaceFirst("{", "{$guide")))
         val player = FakeLivePlayer()
@@ -82,7 +86,9 @@ class MainActivityNavigationTest {
         }
         val live = player.playedRequests.single().url
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertEquals(1, player.playedRequests.size)
+        press(KeyEvent.KEYCODE_DPAD_UP)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         assertEquals("https://demo.invalid/replay.m3u8", player.playedRequests.last().url)
         player.emitPlayingForLatest()
@@ -90,6 +96,7 @@ class MainActivityNavigationTest {
         press(KeyEvent.KEYCODE_BACK)
         assertEquals(live, player.playedRequests.last().url)
         press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        press(KeyEvent.KEYCODE_DPAD_UP)
         press(KeyEvent.KEYCODE_DPAD_CENTER)
         player.emitErrorForLatest()
         loop.idle()
