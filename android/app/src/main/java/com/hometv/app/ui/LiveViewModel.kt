@@ -36,6 +36,7 @@ class LiveViewModel(
 
     private var started: Boolean = false
     private var initialPlaybackTriggered: Boolean = false
+    private var lastAppliedConfig: RemoteConfig? = null
 
     init {
         scope.launch {
@@ -53,12 +54,8 @@ class LiveViewModel(
 
         scope.launch {
             configRepository.configState.collect { configState ->
-                if (configState is ConfigState.Ready && !initialPlaybackTriggered) {
-                    val target = initialChannelSelector(configState.config)
-                    if (target != null) {
-                        initialPlaybackTriggered = true
-                        playbackCoordinator.playChannel(target, configState.config.playback)
-                    }
+                if (configState is ConfigState.Ready) {
+                    handleConfigReady(configState.config)
                 }
             }
         }
@@ -129,6 +126,92 @@ class LiveViewModel(
         playbackCoordinator.release()
     }
 
+    private fun handleConfigReady(newConfig: RemoteConfig) {
+        if (!initialPlaybackTriggered) {
+            val target = initialChannelSelector(newConfig)
+            if (target != null) {
+                initialPlaybackTriggered = true
+                lastAppliedConfig = newConfig
+                playbackCoordinator.playChannel(target, newConfig.playback)
+            }
+            return
+        }
+
+        if (lastAppliedConfig == newConfig) return
+        lastAppliedConfig = newConfig
+
+        when (val playbackState = playbackCoordinator.playbackState.value) {
+            is LivePlaybackState.Playing -> reconcileActivePlayback(
+                playingChannel = playbackState.channel,
+                activeLineId = playbackState.lineId,
+                newConfig = newConfig,
+            )
+
+            is LivePlaybackState.Connecting -> reconcileActivePlayback(
+                playingChannel = playbackState.channel,
+                activeLineId = playbackState.lineId,
+                newConfig = newConfig,
+            )
+
+            is LivePlaybackState.SwitchingLine -> reconcileActivePlayback(
+                playingChannel = playbackState.channel,
+                activeLineId = playbackState.lineId,
+                newConfig = newConfig,
+            )
+
+            is LivePlaybackState.AllLinesFailed -> {
+                val target = newConfig.channels.firstOrNull { it.id == playbackState.channel.id }
+                    ?: newConfig.findDefaultChannel()
+                if (target != null) {
+                    playbackCoordinator.playChannel(target, newConfig.playback)
+                }
+            }
+
+            LivePlaybackState.Idle -> {
+                val target = initialChannelSelector(newConfig)
+                if (target != null) {
+                    playbackCoordinator.playChannel(target, newConfig.playback)
+                }
+            }
+
+            is LivePlaybackState.PausedForLifecycle -> {
+                // 休眠/后台期间不主动起播，避免后台出声
+            }
+        }
+    }
+
+    /**
+     * 后台配置刷新生效时的直播协调策略：
+     * - 当前正在播放的频道仍存在于新配置中，且当前线路地址与请求头仍有效 → 不打断稳定直播；
+     * - 当前频道已被新配置删除 → 回退至新配置的默认频道；
+     * - 当前频道仍在但当前线路已被下线/替换为新地址 → 切换到新配置下该频道的可用线路。
+     */
+    private fun reconcileActivePlayback(
+        playingChannel: Channel,
+        activeLineId: String,
+        newConfig: RemoteConfig,
+    ) {
+        val updatedChannel = newConfig.channels.firstOrNull { it.id == playingChannel.id }
+        if (updatedChannel == null) {
+            val fallback = newConfig.findDefaultChannel()
+            if (fallback != null) {
+                playbackCoordinator.playChannel(fallback, newConfig.playback)
+            }
+            return
+        }
+
+        val currentLine = playingChannel.lines.firstOrNull { it.id == activeLineId }
+        val currentLineStillValid = currentLine != null && updatedChannel.lines.any { line ->
+            line.url == currentLine.url && line.headers == currentLine.headers
+        }
+        if (currentLineStillValid) {
+            // 频道存在且当前播放线路仍然有效，绝不打断稳定直播
+            return
+        }
+
+        playbackCoordinator.playChannel(updatedChannel, newConfig.playback)
+    }
+
     private fun buildUiState(
         configState: ConfigState,
         playbackState: LivePlaybackState,
@@ -136,13 +219,18 @@ class LiveViewModel(
         toast: String?,
     ): LiveUiState {
         val config = (configState as? ConfigState.Ready)?.config
-        val channel = when (playbackState) {
+        val rawChannel = when (playbackState) {
             is LivePlaybackState.Connecting -> playbackState.channel
             is LivePlaybackState.Playing -> playbackState.channel
             is LivePlaybackState.SwitchingLine -> playbackState.channel
             is LivePlaybackState.AllLinesFailed -> playbackState.channel
             is LivePlaybackState.PausedForLifecycle -> playbackState.channel
             LivePlaybackState.Idle -> config?.findDefaultChannel()
+        }
+        val channel = if (rawChannel != null && config != null) {
+            config.channels.firstOrNull { it.id == rawChannel.id } ?: rawChannel
+        } else {
+            rawChannel
         }
         val lineId = when (playbackState) {
             is LivePlaybackState.Connecting -> playbackState.channel

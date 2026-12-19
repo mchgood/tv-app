@@ -10,15 +10,26 @@ import com.hometv.app.AppContainer
 import com.hometv.app.BuildConfig
 import com.hometv.app.HomeTvApplication
 import com.hometv.app.R
+import com.hometv.app.config.CachedConfigRecord
+import com.hometv.app.config.CachedConfigRepository
 import com.hometv.app.config.DefaultConfigEndpointProvider
+import com.hometv.app.config.FileConfigCacheStore
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.OnlineConfigRepository
+import com.hometv.app.model.Channel
+import com.hometv.app.model.PlaybackLine
+import com.hometv.app.model.RemoteConfig
 import com.hometv.app.player.FakeLivePlayer
 import com.hometv.app.player.PlayerErrorType
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -159,6 +170,87 @@ class MainActivityLaunchTest {
         assertFalse(fakePlayer.playedRequests.size < 2)
 
         controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun `HomeTvApplication 默认容器装配双版本缓存仓库，且有缓存冷启动时服务 503 仍可先播`() {
+        val app = ApplicationProvider.getApplicationContext<HomeTvApplication>()
+        assertTrue(
+            "默认容器应使用 CachedConfigRepository",
+            app.appContainer.configRepository is CachedConfigRepository,
+        )
+        assertTrue(
+            "默认容器应装配 FileConfigCacheStore",
+            app.appContainer.configCacheStore is FileConfigCacheStore,
+        )
+
+        // 使用独立缓存目录写入有效缓存，再以服务 503 冷启动 MainActivity
+        val cacheDir = File(app.filesDir, "test_cached_launch_${System.nanoTime()}")
+        val store = FileConfigCacheStore(cacheDir, ioDispatcher = Dispatchers.Unconfined)
+        runBlocking {
+            store.saveNewCurrent(
+                CachedConfigRecord(
+                    config = RemoteConfig(
+                        schemaVersion = 1,
+                        revision = 9,
+                        defaultChannelId = "cctv1",
+                        channels = listOf(
+                            Channel(
+                                id = "cctv1",
+                                number = 1,
+                                name = "综合频道",
+                                group = "央视",
+                                lines = listOf(
+                                    PlaybackLine(id = "l2", url = "https://demo.invalid/cctv1.m3u8", priority = 1),
+                                ),
+                            ),
+                        ),
+                    ),
+                    etag = "\"rev-9\"",
+                    updatedAtMs = 1_000L,
+                ),
+            )
+        }
+
+        server.enqueue(MockResponse().setResponseCode(503))
+        val fakePlayer = FakeLivePlayer()
+        val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val endpointProvider = DefaultConfigEndpointProvider(overrideUrl = server.url("/config.json").toString())
+            val okHttp = OkHttpClient()
+            val repo = CachedConfigRepository(
+                endpointProvider = endpointProvider,
+                fetcher = OkHttpRemoteConfigFetcher(okHttp, ioDispatcher = Dispatchers.Unconfined),
+                cacheStore = store,
+                backgroundScope = bgScope,
+            )
+            app.setAppContainerForTest(
+                AppContainer(
+                    okHttpClient = okHttp,
+                    configEndpointProvider = endpointProvider,
+                    configRepository = repo,
+                    livePlayerFactory = { fakePlayer },
+                    configCacheStore = store,
+                ),
+            )
+
+            val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+            val activity = controller.get()
+            shadowOf(activity.mainLooper).idle()
+
+            assertEquals(1, fakePlayer.playedRequests.size)
+            assertEquals("cctv1", fakePlayer.playedRequests.single().channelId)
+            fakePlayer.emitPlayingForLatest()
+            shadowOf(activity.mainLooper).idle()
+
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.errorOverlayRoot).visibility)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.loadingOverlay).visibility)
+
+            controller.pause().stop().destroy()
+        } finally {
+            bgScope.cancel()
+            cacheDir.deleteRecursively()
+        }
     }
 
     private fun installTestContainer(fakePlayer: FakeLivePlayer) {
