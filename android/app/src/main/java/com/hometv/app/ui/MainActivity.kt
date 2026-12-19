@@ -10,10 +10,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.hometv.app.HomeTvApplication
+import com.hometv.app.config.CachedConfigRepository
 import com.hometv.app.config.ConfigRepository
 import com.hometv.app.config.DefaultConfigEndpointProvider
+import com.hometv.app.config.FileConfigCacheStore
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
-import com.hometv.app.config.OnlineConfigRepository
+import com.hometv.app.config.RemoteConfigValidator
 import com.hometv.app.databinding.ActivityMainBinding
 import com.hometv.app.model.Channel
 import com.hometv.app.playback.LivePlaybackCoordinator
@@ -25,6 +27,7 @@ import com.hometv.app.ui.overlay.ChannelListOverlayController
 import com.hometv.app.ui.overlay.ErrorOverlayController
 import com.hometv.app.ui.overlay.MainMenuOverlayController
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * 电视端全屏直播主宿主 Activity（薄宿主，具体浮层与交互由独立 Controller/Handler 承接）。
@@ -366,9 +369,16 @@ class MainActivity : AppCompatActivity() {
             return container.configRepository
         }
         val endpointProvider = DefaultConfigEndpointProvider(overrideUrl = overrideUrl)
-        return OnlineConfigRepository(
+        val validator = RemoteConfigValidator()
+        return CachedConfigRepository(
             endpointProvider = endpointProvider,
-            fetcher = OkHttpRemoteConfigFetcher(container.okHttpClient),
+            fetcher = OkHttpRemoteConfigFetcher(container.okHttpClient, validator = validator),
+            cacheStore = FileConfigCacheStore(
+                cacheDir = File(filesDir, "config_cache_override"),
+                validator = validator,
+            ),
+            backgroundScope = lifecycleScope,
+            validator = validator,
         )
     }
 
