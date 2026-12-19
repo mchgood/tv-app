@@ -6,7 +6,7 @@ type Policy = { limit: number | null; graceDays: number; devices: DeviceItem[] }
 defineProps<{
   groups: DeviceGroup[];
 }>();
-const emit = defineEmits(["expired", "moved"]);
+const emit = defineEmits(["expired", "moved", "changed"]);
 const state = ref<Policy>();
 const busy = ref(false);
 async function load() {
@@ -37,6 +37,7 @@ function save() {
       graceDays: data.graceDays,
     });
     ElMessage.success("设备策略已保存");
+    emit("changed");
   });
 }
 function toggle(device: DeviceItem) {
@@ -44,6 +45,7 @@ function toggle(device: DeviceItem) {
     const enabled = !device.enabled;
     await request("devices/" + device.deviceId, "PUT", { enabled });
     device.enabled = enabled;
+    emit("changed");
   });
 }
 function changeGroup(device: DeviceItem, rawGroupId: string) {
@@ -61,7 +63,7 @@ defineExpose({ reload: () => run(load) });
 onMounted(() => run(load));
 </script>
 <template>
-  <section class="device-section">
+  <section id="section-devices" class="device-section">
     <header>
       <h2>设备管理</h2>
       <el-button :disabled="busy" @click="run(load)">刷新设备</el-button>

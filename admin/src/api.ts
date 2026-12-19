@@ -74,6 +74,79 @@ export interface Programme {
   end: number;
   replayUrl?: string | null;
 }
+export interface OverviewDevices {
+  total: number;
+  enabled: number;
+  disabled: number;
+  limit: number | null;
+  graceDays: number;
+  nearLimit: boolean;
+  atLimit: boolean;
+  capacityStatus: "unlimited" | "normal" | "near_limit" | "at_limit";
+}
+export interface OverviewSourceFailure {
+  channelId: string;
+  channelName: string;
+  lineId: string;
+  status: "ok" | "failed" | "unknown";
+  degraded: boolean;
+  familyOnly: boolean;
+  error: string;
+  note: string;
+  checkedAt: number | null;
+}
+export interface OverviewSources {
+  probeSource: string;
+  probeNotice: string;
+  totalChannels: number;
+  totalLines: number;
+  okLines: number;
+  failedLines: number;
+  unknownLines: number;
+  degradedLines: number;
+  familyOnlyLines: number;
+  lastCheckedAt: number | null;
+  recentFailures: OverviewSourceFailure[];
+}
+export interface OverviewFailedSubscription {
+  source: string;
+  runs: number;
+  error: string;
+}
+export interface OverviewSubscriptions {
+  configured: number;
+  active: number;
+  failed: number;
+  failedItems: OverviewFailedSubscription[];
+}
+export interface OverviewCatalogs {
+  configured: number;
+  enabled: number;
+  disabled: number;
+}
+export interface OverviewAppUpdate {
+  versionCode: number;
+  versionName: string;
+  mode: "silent" | "recommended" | "required" | string;
+  size: number;
+}
+export interface OverviewRelease {
+  revision: number;
+  draftVersion: number;
+  draftChannelCount: number;
+  publishedChannelCount: number;
+  hasUnpublishedChanges: boolean;
+  appUpdate: OverviewAppUpdate | null;
+}
+export interface AdminOverview {
+  generatedAt: number;
+  degradedModules: string[];
+  devices: OverviewDevices;
+  sources: OverviewSources;
+  subscriptions: OverviewSubscriptions;
+  catalogs: OverviewCatalogs;
+  release: OverviewRelease;
+}
 export interface Draft {
   guide?: Programme[];
   channels: Channel[];

@@ -5,10 +5,11 @@ import UpdatePublisher from "./UpdatePublisher.vue";
 import Subscriptions from "./Subscriptions.vue";
 import HealthPanel from "./HealthPanel.vue";
 import type { DeviceGroup, Programme } from "./api";
+import OverviewPanel, { type OverviewTarget } from "./OverviewPanel.vue";
 import DevicePanel from "./DevicePanel.vue";
 import DiagnosticsPanel from "./DiagnosticsPanel.vue";
 import GroupsPanel from "./GroupsPanel.vue";
-import { ref } from "vue";
+import { nextTick, ref } from "vue";
 import {
   ElButton,
   ElInput,
@@ -32,6 +33,41 @@ const groupsPanel = ref<InstanceType<typeof GroupsPanel>>();
 const devicePanel = ref<InstanceType<typeof DevicePanel>>();
 const deviceGroups = ref<DeviceGroup[]>([]);
 const guideChannel = ref("");
+const overviewKey = ref(0);
+type Section = OverviewTarget | "overview" | "groups" | "diagnostics";
+const activeSection = ref<Section>("overview");
+const navItems: { id: Section; label: string }[] = [
+  { id: "overview", label: "家庭概览" },
+  { id: "channels", label: "直播频道" },
+  { id: "subscriptions", label: "订阅刷新" },
+  { id: "health", label: "播放源检测" },
+  { id: "catalogs", label: "电影片库" },
+  { id: "updates", label: "应用更新" },
+  { id: "groups", label: "家庭分组" },
+  { id: "devices", label: "设备管理" },
+  { id: "diagnostics", label: "诊断中心" },
+];
+function bumpOverview() {
+  overviewKey.value += 1;
+}
+async function jumpTo(target: Section) {
+  activeSection.value = target;
+  await nextTick();
+  if (target === "diagnostics") {
+    window.scrollTo(0, 0);
+    return;
+  }
+  const el = document.getElementById("section-" + target);
+  if (!el) return;
+  if (el instanceof HTMLDetailsElement && !el.open) {
+    el.open = true;
+  }
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function applyDraft(next: Draft) {
+  state.value = next;
+  bumpOverview();
+}
 function saveGuide(rows: Programme[]) {
   run(async () => {
     const { revision, ...draft } = state.value!;
@@ -42,6 +78,7 @@ function saveGuide(rows: Programme[]) {
       ...rows,
     ];
     state.value = await request<Draft>("channels", "PUT", { ...draft, guide });
+    bumpOverview();
     guideEditor.value?.close();
     ElMessage.success("节目单已保存，发布后电视生效");
   });
@@ -49,8 +86,7 @@ function saveGuide(rows: Programme[]) {
 const password = ref(""),
   busy = ref(false),
   state = ref<Draft>(),
-  editing = ref(false),
-  activeTab = ref<"live" | "diagnostics">("live");
+  editing = ref(false);
 const blank = (): Channel => ({
   name: "",
   url: "",
@@ -83,6 +119,7 @@ function restore(id: number) {
       revision,
     });
     syncPolicy();
+    bumpOverview();
     showVersions.value = false;
     ElMessage.success("已恢复并发布");
   });
@@ -113,7 +150,7 @@ async function run(action: () => Promise<void>) {
     if (!authenticated()) {
       state.value = undefined;
       editing.value = false;
-      activeTab.value = "live";
+      activeSection.value = "overview";
       form.value = blank();
     }
     busy.value = false;
@@ -122,6 +159,7 @@ async function run(action: () => Promise<void>) {
 async function refresh() {
   state.value = await request<Draft>("channels");
   syncPolicy();
+  bumpOverview();
 }
 function signIn() {
   run(async () => {
@@ -150,6 +188,7 @@ async function save(
     version: state.value!.version,
   });
   editing.value = false;
+  bumpOverview();
   ElMessage.success("草稿已保存，发布后电视生效");
 }
 function submit() {
@@ -201,6 +240,7 @@ function publish() {
       version,
       revision,
     });
+    bumpOverview();
     ElMessage.success("已发布公开配置");
   });
 }
@@ -227,33 +267,34 @@ function publish() {
   <template v-else>
     <aside>
       <strong><Monitor width="28" />家视</strong>
-      <nav class="aside-nav">
+      <nav class="side-nav" aria-label="后台导航">
         <button
+          v-for="item in navItems"
+          :key="item.id"
           type="button"
-          :class="{ active: activeTab === 'live' }"
-          @click="activeTab = 'live'"
+          class="side-link"
+          :class="{ active: activeSection === item.id }"
+          @click="jumpTo(item.id)"
         >
-          直播管理
-        </button>
-        <button
-          type="button"
-          :class="{ active: activeTab === 'diagnostics' }"
-          @click="activeTab = 'diagnostics'"
-        >
-          诊断中心
+          {{ item.label }}
         </button>
       </nav>
       <el-button link @click="run(logout)">退出</el-button>
     </aside>
     <main>
       <DiagnosticsPanel
-        v-if="activeTab === 'diagnostics'"
+        v-if="activeSection === 'diagnostics'"
         @expired="state = undefined"
       />
-      <template v-else>
-      <header>
+      <div v-show="activeSection !== 'diagnostics'">
+      <OverviewPanel
+        :refresh-key="overviewKey"
+        @expired="state = undefined"
+        @navigate="jumpTo"
+      />
+      <header id="section-channels">
         <div>
-          <h1>直播频道</h1>
+          <h2>直播频道</h2>
           <small
             >草稿 v{{ state.version }} ·
             <span>{{
@@ -279,7 +320,7 @@ function publish() {
         :busy="busy"
         :version="state.version"
         :run="run"
-        @saved="state = $event"
+        @saved="applyDraft"
       />
       <details>
         <summary>播放策略与发布历史</summary>
@@ -375,16 +416,22 @@ function publish() {
       <HealthPanel
         :draft-version="state.version"
         @expired="state = undefined"
+        @changed="bumpOverview"
       />
       <MovieCatalogs
         :draft="state"
         :busy="busy"
         :run="run"
         :blank="blank"
-        @saved="state = $event"
+        @saved="applyDraft"
       />
-      <UpdatePublisher :busy="busy" @publish="run" />
+      <UpdatePublisher
+        :busy="busy"
+        @publish="run"
+        @changed="bumpOverview"
+      />
       <GroupsPanel
+        id="section-groups"
         ref="groupsPanel"
         :global-channels="state.channels"
         @expired="state = undefined"
@@ -395,9 +442,10 @@ function publish() {
         ref="devicePanel"
         :groups="deviceGroups"
         @expired="state = undefined"
+        @changed="bumpOverview"
         @moved="groupsPanel?.reload()"
       />
-      </template>
+      </div>
     </main>
     <GuideEditor ref="guideEditor" :busy="busy" @save="saveGuide" />
     <el-dialog
@@ -505,24 +553,28 @@ article > div {
 aside strong {
   font-size: 23px;
 }
-.aside-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.side-nav {
+  display: grid;
+  gap: 6px;
 }
-.aside-nav button {
+.side-link {
   border: 0;
   background: transparent;
-  color: #c5d4ea;
-  padding: 12px;
-  border-radius: 8px;
+  color: #cbd7ea;
   text-align: left;
   font: inherit;
+  padding: 10px 12px;
+  border-radius: 8px;
   cursor: pointer;
 }
-.aside-nav button.active {
+.side-link:hover {
+  background: #1c3356;
+  color: white;
+}
+.side-link.active {
   background: #234674;
   color: white;
+  font-weight: 600;
 }
 aside .el-button {
   margin-top: auto;
@@ -531,6 +583,10 @@ aside .el-button {
 main {
   margin-left: 212px;
   padding: 4vw;
+  min-width: 0;
+}
+main > div > section + section {
+  margin-top: 24px;
 }
 header,
 article {
@@ -546,6 +602,10 @@ header {
 h1 {
   margin: 0 0 6px;
   font-size: 24px;
+}
+h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
 }
 article {
   padding: 16px 0;
@@ -577,26 +637,29 @@ mark {
     align-items: center;
     width: 100%;
     padding: 12px 14px;
-    gap: 8px 12px;
+    gap: 10px;
   }
-  .aside-nav {
-    flex-direction: row;
+  .side-nav {
+    order: 3;
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
-  .aside-nav button {
+  .side-link {
     padding: 6px 10px;
-    font-size: 14px;
-    white-space: nowrap;
+    font-size: 13px;
+    background: #1a3052;
   }
   aside .el-button {
     margin: 0 0 0 auto;
   }
   main {
     margin: 0;
-    padding: 20px 12px;
+    padding: 16px 12px;
   }
   section {
-    padding: 0 14px;
+    padding: 14px;
     display: flow-root;
   }
   article {

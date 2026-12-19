@@ -145,3 +145,16 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 允许上报的白名单字段仅限以下 12 项：`deviceId`（可选；若传入必须与当前凭据绑定的匿名设备编号一致，不匹配返回 403）、`deviceModel`、`androidVersion`、`appVersion`、`configRevision`、`configRefreshedAtMs`、`failureReason`（枚举/脱敏短码，如 `FIRST_FRAME_TIMEOUT`、`STALL_SWITCH`、`DECODER_ERROR`、`ALL_LINES_FAILED`、`NETWORK_ERROR`、`SOURCE_ERROR`、`PLAYBACK_ERROR`）、`lineId`、`decoderError`（脱敏短码）、`firstFrameMs`、`stallCount`、`occurredAtMs`。严禁上报或存储观看历史、搜索记录、频道名称、完整播放地址、查询参数、Token/凭据、Authorization 头或 PIN。
 
 服务端使用 `extra="forbid"` 拒绝任何白名单之外的字段（返回 422 且错误体不回显敏感输入），并对所有文本字段二次脱敏清洗（剥离 `http(s)://`、`rtsp://`、`rtmp://`、`udp://`、`rtp://`、`mms://`、`file://`、查询串、认证头及 `token/password/secret/pin` 等片段）。无效或未登记设备凭据返回 401，已禁用设备返回 403 `DEVICE_DISABLED`。事件持久化于数据卷 `diagnostics.db`（禁止对外静态托管），并强制保留上限（默认最近 2000 条）防止占满存储。Nginx 显式放行 `POST /v1/diagnostics` 并限制请求体大小（16 KB）与禁用缓存。
+
+## 管理后台家庭概览（#17）
+
+`GET /v1/admin/overview` 要求维护者登录鉴权（未登录返回 401），实时聚合后台维护所需的全局状态，不含任何观看记录、设备凭据、管理员密码或播放地址敏感参数：
+
+- `generatedAt`（Unix 秒）与 `degradedModules`（单模块读取异常时安全降级为 0/空，并记录降级模块名，不阻断概览返回）。
+- `devices`：`total`（已登记总数）、`enabled`（已启用数）、`disabled`（已禁用数）、`limit`（接入上限，`null` 为不限）、`graceDays`（离线宽限期天数）、`nearLimit`、`atLimit` 与 `capacityStatus`（`unlimited`、`normal`、`near_limit`、`at_limit`）。
+- `sources`：复用服务端播放源健康汇总，含 `probeSource: "server"`、`probeNotice`、`totalChannels`、`totalLines`、`okLines`、`failedLines`、`unknownLines`（未检测线路不计入 `okLines`）、`degradedLines`、`familyOnlyLines`、`lastCheckedAt` 及脱敏后的 `recentFailures`（不含播放 URL 与敏感参数）。
+- `subscriptions`：`configured`（已配置订阅数）、`active`（已启用定期刷新数）、`failed`（最近失败数）及脱敏后的 `failedItems`（`source`、`runs`、`error`）。
+- `catalogs`：`configured`（已配置点播片库数）、`enabled`（已启用数）、`disabled`（已停用数）。
+- `release`：`revision`（当前已发布公开配置版本）、`draftVersion`（当前草稿版本）、`draftChannelCount`、`publishedChannelCount`、`hasUnpublishedChanges`（是否还有未发布修改，含草稿版本变更或降级顺位未重新发布）与 `appUpdate`（已发布 APK 的 `versionCode`、`versionName`、`mode`、`size`，未发布为 `null`）。
+
+电视端公开配置与设备接口协议不变。

@@ -4,7 +4,10 @@ import { ElButton } from "element-plus";
 import { request } from "./api";
 
 defineProps<{ busy: boolean }>();
-const emit = defineEmits<{ publish: [action: () => Promise<void>] }>();
+const emit = defineEmits<{
+  publish: [action: () => Promise<void>];
+  changed: [];
+}>();
 const mode = ref("recommended");
 const status = ref("");
 function submit(event: Event) {
@@ -21,11 +24,12 @@ function submit(event: Event) {
       "已发布 " + result.versionName + "（" + result.versionCode + "）";
     form.reset();
     mode.value = "recommended";
+    emit("changed");
   });
 }
 </script>
 <template>
-  <details>
+  <details id="section-updates">
     <summary>应用更新</summary>
     <p>
       安装包和说明将公开发布。请确认包名、签名和版本与家视一致，勿填写凭据。

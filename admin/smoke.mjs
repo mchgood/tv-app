@@ -158,7 +158,7 @@ try {
       );
     }
     if (width === 375) {
-      await page.getByText("应用更新", { exact: true }).click();
+      await page.locator("#section-updates > summary").click();
       await page.getByLabel("版本号").fill("2");
       await page.getByLabel("版本名称").fill("1.0");
       await page.getByLabel("更新说明").fill("改善换台");
