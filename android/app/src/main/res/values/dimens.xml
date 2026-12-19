@@ -24,7 +24,11 @@
     <dimen name="dialog_min_width">380dp</dimen>
     <dimen name="dialog_max_width">640dp</dimen>
     <dimen name="side_panel_width">250dp</dimen>
+    <dimen name="side_panel_padding">28dp</dimen>
     <dimen name="channel_list_width">490dp</dimen>
+    <dimen name="channel_category_width">142dp</dimen>
+    <dimen name="side_item_min_height">46dp</dimen>
+    <dimen name="side_item_gap">8dp</dimen>
     <dimen name="brand_icon_size">28dp</dimen>
     <dimen name="toast_bottom_margin">72dp</dimen>
     <dimen name="digit_overlay_margin_top">32dp</dimen>

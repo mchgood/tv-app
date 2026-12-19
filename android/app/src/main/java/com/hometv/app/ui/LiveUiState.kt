@@ -45,4 +45,5 @@ data class LiveUiState(
     val errorOverlay: ErrorOverlayState? = null,
     val toastMessage: String? = null,
     val digitInput: String = "",
+    val favoriteChannelIds: Set<String> = emptySet(),
 )

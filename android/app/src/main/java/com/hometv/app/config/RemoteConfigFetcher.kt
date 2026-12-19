@@ -1,6 +1,5 @@
 package com.hometv.app.config
 
-import com.hometv.app.model.PlaybackPolicy
 import com.hometv.app.model.RemoteConfig
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +32,7 @@ sealed interface FetchResult {
     data class Failure(
         val reason: ConfigFailureReason,
         val safeCode: String,
+        val safeMessage: String? = null,
     ) : FetchResult
 }
 
@@ -50,6 +50,7 @@ interface RemoteConfigFetcher {
 class OkHttpRemoteConfigFetcher(
     private val httpClient: OkHttpClient,
     private val json: Json = DefaultConfigJson,
+    private val validator: RemoteConfigValidator = RemoteConfigValidator(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : RemoteConfigFetcher {
 
@@ -114,12 +115,16 @@ class OkHttpRemoteConfigFetcher(
                 )
             }
 
-            val validationError = validateBasicConfig(parsed)
-            if (validationError != null) {
-                return@withContext FetchResult.Failure(
-                    reason = ConfigFailureReason.INVALID_CONFIG,
-                    safeCode = validationError,
-                )
+            when (val validation = validator.validate(parsed)) {
+                is ConfigValidationResult.Invalid -> {
+                    return@withContext FetchResult.Failure(
+                        reason = ConfigFailureReason.INVALID_CONFIG,
+                        safeCode = validation.code,
+                        safeMessage = validation.message,
+                    )
+                }
+
+                ConfigValidationResult.Valid -> Unit
             }
 
             val resolved = parsed.resolveRelativeResources(url)
@@ -129,47 +134,6 @@ class OkHttpRemoteConfigFetcher(
                 etag = resp.header("ETag"),
             )
         }
-    }
-
-    private fun validateBasicConfig(config: RemoteConfig): String? {
-        if (config.schemaVersion != RemoteConfig.SUPPORTED_SCHEMA_VERSION) {
-            return "UNSUPPORTED_SCHEMA_VERSION"
-        }
-        if (config.channels.isEmpty()) {
-            return "EMPTY_CHANNELS"
-        }
-        val channelIds = HashSet<String>(config.channels.size)
-        for (channel in config.channels) {
-            if (channel.id.isBlank() || channel.name.isBlank() || channel.group.isBlank()) {
-                return "INVALID_CHANNEL_FIELDS"
-            }
-            if (!channelIds.add(channel.id)) {
-                return "DUPLICATE_CHANNEL_ID"
-            }
-            if (channel.lines.isEmpty()) {
-                return "EMPTY_CHANNEL_LINES"
-            }
-            val lineIds = HashSet<String>(channel.lines.size)
-            for (line in channel.lines) {
-                if (line.id.isBlank() || line.url.isBlank() || line.priority < 0) {
-                    return "INVALID_LINE_FIELDS"
-                }
-                if (!lineIds.add(line.id)) {
-                    return "DUPLICATE_LINE_ID"
-                }
-            }
-        }
-        if (config.defaultChannelId.isBlank() || config.defaultChannelId !in channelIds) {
-            return "INVALID_DEFAULT_CHANNEL"
-        }
-        val p = config.playback
-        if (p.firstFrameMs !in PlaybackPolicy.MIN_FIRST_FRAME_MS..PlaybackPolicy.MAX_FIRST_FRAME_MS ||
-            p.stallMs !in PlaybackPolicy.MIN_STALL_MS..PlaybackPolicy.MAX_STALL_MS ||
-            p.retryMs !in PlaybackPolicy.MIN_RETRY_MS..PlaybackPolicy.MAX_RETRY_MS
-        ) {
-            return "INVALID_PLAYBACK_POLICY"
-        }
-        return null
     }
 
     companion object {
