@@ -118,6 +118,7 @@ class MainActivity : AppCompatActivity() {
             onItemSelected = { item ->
                 viewModel.onMainMenuItemSelected(
                     item = item,
+                    onOpenMovies = { com.hometv.app.movie.MovieDialog(this, it).show() },
                     onOpenSettings = { viewModel.setOverlay(OverlayLayer.SETTINGS) },
                 )
             },

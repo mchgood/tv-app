@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MovieCatalogs from "./MovieCatalogs.vue";
 import { ref } from "vue";
 import {
   ElButton,
@@ -162,8 +163,7 @@ function publish() {
         <p v-if="!state.channels.length">添加首个频道后，它将成为默认频道。</p>
         <article v-for="(c, i) in state.channels" :key="c.id">
           <div>
-            <b>{{ i + 1 }}</b
-            ><strong>{{ c.name }}</strong
+            <b>{{ i + 1 }}</b><strong>{{ c.name }}</strong
             ><mark v-if="c.id === state.defaultChannelId">默认频道</mark>
           </div>
           <div>
@@ -186,6 +186,13 @@ function publish() {
       <p>
         发布后，电视刷新配置即可取得新频道。已有上次观看记录时优先恢复原频道。
       </p>
+      <MovieCatalogs
+        :draft="state"
+        :busy="busy"
+        :run="run"
+        :blank="blank"
+        @saved="state = $event"
+      />
     </main>
     <el-dialog
       v-model="editing"

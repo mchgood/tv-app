@@ -115,6 +115,7 @@ class Catalog:
             return 0
 
     def publish(self, request):
+        from movies import published_sources
         with self.transaction() as db:
             draft = self.read(db)
             if request.version != draft.version or request.revision != self.revision():
@@ -137,6 +138,9 @@ class Catalog:
                     for i, c in enumerate(draft.channels, 1)
                 ],
             )
+            sources = published_sources(db)
+            if sources:
+                config["catalogs"] = sources
             # 同卷原子替换，静态文件本身是发布版本的唯一依据。
             temporary = None
             try:

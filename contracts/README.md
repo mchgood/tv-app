@@ -32,3 +32,9 @@ update.mode 取 silent、recommended 或 required。应用校验版本、包名�
 草稿状态由 version、revision、channels、defaultChannelId 组成。前两项分别是草稿和已发布配置的版本，均从 0 开始。频道字段为 id（客户端生成的 32 位小写十六进制随机值，编辑时保留）、name（1–64 字符）、url 和 public（必须为 true）。空草稿默认频道为 null，不能发布。非空时必须引用现有频道。保存和发布均须传入读到的版本，冲突返回 409，应重新读取后再操作。无效输入返回 422，登录失效返回 401。
 
 电视只读取 `GET /config.json`。首次发布前返回 404。发布后返回 schemaVersion 1、revision、defaultChannelId、channels。按数组顺序从 1 编号，分组为“直播”，每台一条线路，线路 id 为频道 id 加 `-1`，priority 为 1。其余字段沿用 Android 默认值。Nginx 禁用条件缓存，避免同秒同长度的更新被误判为 304。发布不改变上次观看优先的规则。
+
+### 电影片库（#18）
+
+沿用维护者鉴权、公开地址限制与频道草稿版本。GET `/v1/admin/catalogs` 读取 `{version,catalogs}`，PUT 同结构整体保存，返回更新后的频道草稿。每项含 32 位小写十六进制 id、name、kind（cms 或 json）、url、public（须为 true）、enabled。最多 16 项，禁止带查询参数、凭据或令牌。POST `/v1/admin/catalogs/check` 接收单项，对获准来源发起无重定向 GET，返回 count，仅表示列表格式与记录数。
+
+发布仅下发启用项 `catalogs:[{id,name,type,endpoint}]`，type 对应 kind。无片库可省略。苹果 CMS 向 endpoint 追加 ac=detail，读取 list 中的 vod_name、vod_pic、vod_actor、vod_content、vod_play_url（单片的「标签$地址」，多线路以 $$$ 分隔，跳过含 # 的多集线路）。自定义 JSON 返回 `{"movies":[{"title":"片名","poster":"/cover.jpg","actors":"演员","summary":"简介","url":"/film.mp4"}]}`。地址以接口为基准解析，仅 HTTP(S)，应使用公开 MP4 或 HLS。电视并行请求首批列表，每接口限 2 MiB、6 秒、最多展示 100 部，不执行远程插件。

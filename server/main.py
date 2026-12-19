@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, SecretStr
 
 from catalog import Catalog, Draft, Release
+from movies import register_movies
 
 
 class Login(BaseModel):
@@ -86,6 +87,7 @@ def create_app():
     def publish(body: Release):
         return catalog.publish(body)
 
+    register_movies(protected, catalog)
     api.include_router(protected)
     app.include_router(api)
     return app

@@ -32,6 +32,15 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await click("添加片库");
+    await page.getByPlaceholder("片库名称").fill("电影库" + width);
+    await page
+      .getByPlaceholder("公开接口地址")
+      .fill("https://tv.example.org/movies");
+    await page.getByText("确认片库接口可公开").click();
+    await click("保存片库");
+    await click("停用");
+    await click("启用");
     await click("发布配置");
     await page
       .getByText("已发布 v" + (width === 375 ? 2 : 1), { exact: true })
@@ -39,6 +48,12 @@ try {
     const data = await page.evaluate(() =>
       fetch("/config.json").then((r) => r.json()),
     );
+    assert.equal(data.catalogs[0].type, "cms");
+    await click("删除片库");
+    await click("确认删除");
+    await page
+      .getByText("电影库" + width, { exact: true })
+      .waitFor({ state: "detached" });
     assert.equal(
       data.channels.find((c) => c.id === data.defaultChannelId).name,
       title,
@@ -52,7 +67,9 @@ try {
       await first.getByText("编辑测试").waitFor();
       await first.getByText("删除").click();
       await click("确认删除");
-      await page.getByText("编辑测试", { exact: true }).waitFor({ state: "detached" });
+      await page
+        .getByText("编辑测试", { exact: true })
+        .waitFor({ state: "detached" });
       assert.equal(await page.locator("article").count(), 1);
       assert.deepEqual(
         await page.evaluate(() => fetch("/config.json").then((r) => r.json())),
