@@ -16,6 +16,7 @@ import com.hometv.app.config.OnlineConfigRepository
 import com.hometv.app.databinding.ActivityMainBinding
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.player.LivePlayer
+import com.hometv.app.ui.overlay.ChannelInfoBarController
 import com.hometv.app.ui.overlay.ErrorOverlayController
 import kotlinx.coroutines.launch
 
@@ -29,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playbackCoordinator: LivePlaybackCoordinator
     private lateinit var viewModel: LiveViewModel
     private lateinit var errorOverlayController: ErrorOverlayController
+    private lateinit var channelInfoBarController: ChannelInfoBarController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +61,9 @@ class MainActivity : AppCompatActivity() {
             errorBinding = binding.errorOverlayRoot,
             onRetryClick = { viewModel.onRetryPressed() },
         )
+        channelInfoBarController = ChannelInfoBarController(
+            container = binding.infoBarContainer,
+        )
 
         observeUiState()
         viewModel.start()
@@ -75,6 +80,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        channelInfoBarController.clear()
         livePlayer.detachSurface()
         playbackCoordinator.release()
         super.onDestroy()
@@ -102,6 +108,10 @@ class MainActivity : AppCompatActivity() {
 
         if (keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0) {
             if (viewModel.cancelDigitInput()) {
+                return true
+            }
+            if (state.activeOverlay == OverlayLayer.NONE && state.infoBarVisible) {
+                viewModel.hideInfoBar()
                 return true
             }
         }
@@ -165,6 +175,7 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.uiState.collect { state ->
                     errorOverlayController.render(state)
+                    channelInfoBarController.render(state)
                     renderDigitInput(state.digitInput)
                     renderToast(state.toastMessage)
                 }

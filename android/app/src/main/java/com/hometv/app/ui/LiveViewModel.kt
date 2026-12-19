@@ -9,9 +9,11 @@ import com.hometv.app.config.ConfigRepository
 import com.hometv.app.config.ConfigState
 import com.hometv.app.config.RefreshTrigger
 import com.hometv.app.model.Channel
+import com.hometv.app.model.ProgramGuideInfo
 import com.hometv.app.model.RemoteConfig
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.playback.LivePlaybackState
+import com.hometv.app.ui.overlay.ChannelInfoBarTimer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -36,6 +38,8 @@ class LiveViewModel(
     digitConfirmDelayMs: Long = DigitInputBuffer.DEFAULT_CONFIRM_DELAY_MS,
     maxDigitLength: Int = DigitInputBuffer.DEFAULT_MAX_DIGITS,
     private val toastDurationMs: Long = DEFAULT_TOAST_DURATION_MS,
+    infoBarHideDelayMs: Long = ChannelInfoBarTimer.DEFAULT_HIDE_DELAY_MS,
+    private val programGuideProvider: ((Channel) -> ProgramGuideInfo?)? = null,
 ) : ViewModel() {
 
     private val scope: CoroutineScope = externalScope ?: viewModelScope
@@ -48,6 +52,10 @@ class LiveViewModel(
         confirmDelayMs = digitConfirmDelayMs,
         maxDigits = maxDigitLength,
         onConfirm = { digits -> handleDigitConfirm(digits) },
+    )
+    private val channelInfoBarTimer = ChannelInfoBarTimer(
+        scope = scope,
+        hideDelayMs = infoBarHideDelayMs,
     )
 
     private val _uiState = MutableStateFlow(LiveUiState())
@@ -73,7 +81,8 @@ class LiveViewModel(
                 baseFlow,
                 _selectedChannel,
                 digitInputBuffer.input,
-            ) { base, selectedChannel, digitInput ->
+                channelInfoBarTimer.isVisible,
+            ) { base, selectedChannel, digitInput, infoBarVisible ->
                 buildUiState(
                     configState = base.configState,
                     playbackState = base.playbackState,
@@ -81,6 +90,7 @@ class LiveViewModel(
                     toast = base.toast,
                     selectedChannel = selectedChannel,
                     digitInput = digitInput,
+                    infoBarTimerVisible = infoBarVisible,
                 )
             }.collect { snapshot ->
                 _uiState.value = snapshot
@@ -94,6 +104,7 @@ class LiveViewModel(
                     if (target != null) {
                         initialPlaybackTriggered = true
                         _selectedChannel.value = target
+                        channelInfoBarTimer.show()
                         playbackCoordinator.playChannel(target, configState.config.playback)
                     }
                 }
@@ -175,11 +186,31 @@ class LiveViewModel(
         pendingSwitchJob?.cancel()
         pendingSwitchJob = null
         _selectedChannel.value = channel
+        channelInfoBarTimer.show()
         commitChannelPlayback(channel)
+    }
+
+    /**
+     * 手动唤起或刷新换台信息栏（重置 3 秒自动隐藏计时）。
+     */
+    fun showInfoBar() {
+        if (_uiState.value.currentChannel != null && _uiState.value.activeOverlay == OverlayLayer.NONE) {
+            channelInfoBarTimer.show()
+        }
+    }
+
+    /**
+     * 手动立即隐藏换台信息栏（例如按返回键或打开其他浮层）。
+     */
+    fun hideInfoBar() {
+        channelInfoBarTimer.hide()
     }
 
     fun setOverlay(layer: OverlayLayer) {
         if (layer != OverlayLayer.ERROR) {
+            if (layer != OverlayLayer.NONE) {
+                channelInfoBarTimer.hide()
+            }
             _activeNonErrorOverlay.value = layer
         }
     }
@@ -206,6 +237,7 @@ class LiveViewModel(
         pendingSwitchJob?.cancel()
         pendingSwitchJob = null
         digitInputBuffer.clear()
+        channelInfoBarTimer.cancel()
         playbackCoordinator.onHostStop()
     }
 
@@ -214,6 +246,7 @@ class LiveViewModel(
         pendingSwitchJob?.cancel()
         toastDismissJob?.cancel()
         digitInputBuffer.clear()
+        channelInfoBarTimer.cancel()
         playbackCoordinator.release()
     }
 
@@ -236,6 +269,7 @@ class LiveViewModel(
         } ?: return
 
         _selectedChannel.value = target
+        channelInfoBarTimer.show()
         pendingSwitchJob?.cancel()
         if (switchDebounceMs <= 0L) {
             pendingSwitchJob = null
@@ -291,6 +325,7 @@ class LiveViewModel(
         toast: String?,
         selectedChannel: Channel?,
         digitInput: String,
+        infoBarTimerVisible: Boolean,
     ): LiveUiState {
         val config = (configState as? ConfigState.Ready)?.config
         val playbackChannel = when (playbackState) {
@@ -328,6 +363,11 @@ class LiveViewModel(
         }
 
         val effectiveOverlay = if (errorOverlay != null) OverlayLayer.ERROR else nonErrorOverlay
+        val effectiveInfoBarVisible =
+            infoBarTimerVisible && channel != null && effectiveOverlay == OverlayLayer.NONE
+        val programGuide = channel?.let { targetChannel ->
+            runCatching { programGuideProvider?.invoke(targetChannel) }.getOrNull()
+        }
 
         return LiveUiState(
             isLoadingConfig = configState is ConfigState.Loading,
@@ -342,6 +382,8 @@ class LiveViewModel(
             errorOverlay = errorOverlay,
             toastMessage = toast,
             digitInput = digitInput,
+            infoBarVisible = effectiveInfoBarVisible,
+            currentProgramGuide = programGuide,
         )
     }
 
