@@ -342,15 +342,24 @@ class LiveViewModel(
      * - 电视直播：关闭主菜单回到直播；
      * - 我的收藏：直接打开本机收藏浮层；
      * - 设置：优先调用回调打开设置面板，未接入时友好提示且不中断直播；
-     * - 电影 / 电视剧 / 搜索 / 观看历史：P2 阶段给出友好中文提示，不中断直播。
+     * - 电视剧 / 搜索 / 观看历史：P2 阶段给出友好中文提示，不中断直播。
      */
     fun onMainMenuItemSelected(
         item: MainMenuItem,
+        onOpenMovies: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
         onOpenSettings: (() -> Unit)? = null,
     ) {
         when (item) {
             MainMenuItem.LIVE_TV -> closeOverlay()
-            MainMenuItem.MOVIES,
+            MainMenuItem.MOVIES -> {
+                val config = uiState.value.config
+                if (config == null || !config.features.movies || config.catalogs.isEmpty() || onOpenMovies == null) {
+                    showToast("暂无可用电影片库")
+                } else {
+                    closeOverlay()
+                    onOpenMovies(config.catalogs)
+                }
+            }
             MainMenuItem.SERIES,
             MainMenuItem.SEARCH -> {
                 showToast(VOD_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)

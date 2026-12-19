@@ -56,4 +56,5 @@
     <string name="settings_auto_start_hint">开机自启受部分电视厂商系统限制，关闭或受限时可从桌面手动打开</string>
     <string name="settings_auto_start_restricted_toast">当前电视系统限制应用修改自启，仍可从桌面手动打开</string>
     <string name="settings_action_back_to_live">返回直播</string>
+    <string name="check_update">检查应用更新</string>
 </resources>

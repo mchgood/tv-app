@@ -6,6 +6,7 @@ services:
       HOMETV_DATA: /data
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请设置维护密码}
       PUBLIC_ORIGINS: ${PUBLIC_ORIGINS:?请设置公开播放来源}
+      SUBSCRIPTION_FEEDS: ${SUBSCRIPTION_FEEDS:-}
     volumes:
       - database:/data
       - public:/data/public

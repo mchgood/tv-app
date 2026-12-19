@@ -7,6 +7,65 @@ export interface Channel {
   number?: number;
   logo?: string;
   backups?: string[];
+  familyOnly?: boolean;
+  skipGlobalDisable?: boolean;
+  familyOnlyUrls?: string[];
+}
+export interface HealthLine {
+  lineId: string;
+  url: string;
+  originalPriority: number;
+  effectivePriority: number;
+  status: "ok" | "failed" | "unknown";
+  latencyMs: number | null;
+  resolution: string | null;
+  consecutiveFailures: number;
+  degraded: boolean;
+  familyOnly: boolean;
+  skipGlobalDisable: boolean;
+  checkedAt: number | null;
+  error: string;
+  note: string;
+  probeSource: string;
+}
+export interface HealthChannel {
+  channelId: string;
+  name: string;
+  group: string;
+  familyOnly: boolean;
+  lines: HealthLine[];
+}
+export interface HealthSummary {
+  probeSource: string;
+  totalChannels: number;
+  totalLines: number;
+  okLines: number;
+  failedLines: number;
+  unknownLines: number;
+  degradedLines: number;
+  familyOnlyLines: number;
+  lastCheckedAt: number | null;
+}
+export interface HealthHistoryItem {
+  lineId: string;
+  channelId: string;
+  status: "ok" | "failed" | "unknown";
+  latencyMs: number | null;
+  resolution: string | null;
+  error: string;
+  checkedAt: number;
+  probeSource: string;
+}
+export interface HealthSnapshot {
+  probeSource: string;
+  probeNotice: string;
+  degradeThreshold: number;
+  scheduledEnabled: boolean;
+  intervalSeconds: number;
+  lastCheckedAt: number | null;
+  summary: HealthSummary;
+  channels: HealthChannel[];
+  history: HealthHistoryItem[];
 }
 export interface Programme {
   channelId: string;
@@ -73,10 +132,17 @@ export async function request<T>(
   const response = await fetch("/v1/admin/" + path, {
     method,
     headers: {
-      "Content-Type": "application/json",
+      ...(body instanceof FormData
+        ? {}
+        : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    body:
+      body instanceof FormData
+        ? body
+        : body !== undefined
+          ? JSON.stringify(body)
+          : undefined,
   });
   if (response.status === 401) token = "";
   if (!response.ok) {

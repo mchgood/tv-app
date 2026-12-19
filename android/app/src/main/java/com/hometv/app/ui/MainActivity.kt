@@ -36,6 +36,8 @@ import com.hometv.app.ui.overlay.ErrorOverlayController
 import com.hometv.app.ui.overlay.FavoritesOverlayController
 import com.hometv.app.ui.overlay.MainMenuOverlayController
 import com.hometv.app.ui.overlay.SettingsOverlayController
+import com.hometv.app.update.UpdateController
+import com.hometv.app.update.UpdateService
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +50,7 @@ import java.io.File
  */
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var updates: UpdateController
     private lateinit var binding: ActivityMainBinding
     private lateinit var livePlayer: LivePlayer
     private lateinit var playbackCoordinator: LivePlaybackCoordinator
@@ -139,6 +142,7 @@ class MainActivity : AppCompatActivity() {
             onItemSelected = { item ->
                 viewModel.onMainMenuItemSelected(
                     item = item,
+                    onOpenMovies = { com.hometv.app.movie.MovieDialog(this, it).show() },
                     onOpenSettings = { viewModel.setOverlay(OverlayLayer.SETTINGS) },
                 )
             },
@@ -162,6 +166,11 @@ class MainActivity : AppCompatActivity() {
             onDismiss = { viewModel.closeOverlay() },
         )
 
+        updates = UpdateController(
+            this,
+            UpdateService(container.configEndpointProvider.getConfigUrl(), container.okHttpClient),
+            mainMenuOverlayController::showUpdate,
+        )
         observeUiState()
         viewModel.start()
     }
@@ -172,6 +181,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        updates.leave()
         consumeCenterUpFromOverlay = false
         liveCenterKeyDetector.cancel()
         channelListOverlayController.cancelPendingGestures()
@@ -469,6 +479,7 @@ class MainActivity : AppCompatActivity() {
                             visible = state.activeOverlay == OverlayLayer.SETTINGS,
                             autoStartEnabled = latestAutoStartEnabled,
                         )
+                        updates.render(state.activeOverlay)
                         renderDigitInput(state.digitInput)
                         renderToast(state.toastMessage)
                     }

@@ -396,6 +396,61 @@ class MainActivityNavigationTest {
         )
     }
 
+    @Test
+    fun 电影片库部分失败仍可从直播选片播放并逐层返回() {
+        val config = fourChannelConfig("nature").replace("\"channels\":", """
+            "catalogs":[{"id":"a","type":"json","endpoint":"${server.url("/a")}"},
+                        {"id":"b","type":"json","endpoint":"${server.url("/b")}"}],
+            "channels":
+        """)
+        server.enqueue(MockResponse().setBody(config))
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setBody("""{"movies":[{"title":"星海","actors":"李明","summary":"远航","url":"/film.mp4"}]}"""))
+        val player = FakeLivePlayer()
+        installTestContainer(player, InMemoryChannelMemoryStore())
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        val loop = shadowOf(activity.mainLooper)
+        loop.idle()
+        player.emitPlayingForLatest()
+        loop.idle()
+        for (key in listOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_DOWN)) {
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            loop.idle()
+        }
+        sendShortCenterClick(activity)
+        loop.idle()
+        val dialog = requireNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog())
+        fun find(label: String): View? = ArrayList<View>().also {
+            dialog.window!!.decorView.findViewsWithText(it, label, View.FIND_VIEWS_WITH_TEXT)
+        }.firstOrNull()
+        val until = System.nanoTime() + 3_000_000_000L
+        while ((find("星海") == null || find("不可用") == null) && System.nanoTime() < until) {
+            Thread.sleep(10)
+            loop.idle()
+        }
+        assertNotNull(find("不可用"))
+        assertNotNull(find("星海"))
+        assertEquals(0, player.stopCount)
+        fun center() {
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                dialog.dispatchKeyEvent(KeyEvent(action, KeyEvent.KEYCODE_DPAD_CENTER))
+            }
+            loop.idle()
+        }
+        center()
+        assertNotNull(find("李明"))
+        assertNotNull(find("远航"))
+        assertTrue(find("播放")!!.isFocused)
+        center()
+        assertEquals(server.url("/film.mp4").toString(), shadowOf(activity).nextStartedActivity.getStringExtra("url"))
+        dialog.onBackPressed()
+        assertNotNull(find("星海"))
+        dialog.onBackPressed()
+        assertFalse(dialog.isShowing)
+        controller.pause().stop().destroy()
+    }
+
     private fun fourChannelConfig(defaultChannelId: String): String = """
         {
           "schemaVersion": 1,

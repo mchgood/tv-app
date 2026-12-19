@@ -1,8 +1,11 @@
 import os
 import secrets
 import time
+from contextlib import AsyncExitStack, asynccontextmanager
 from pathlib import Path
 
+import health
+import subscriptions
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -11,17 +14,45 @@ from pydantic import BaseModel, SecretStr
 
 from devices import mount_devices
 from catalog import Catalog, Draft, Release
+from movies import register_movies
+from updates import register_updates
 
 
 class Login(BaseModel):
     password: SecretStr
 
 
-def create_app():
+def create_app(
+    *,
+    transport=subscriptions.download,
+    interval=3600,
+    probe=None,
+    health_interval=None,
+    health_enabled=None,
+    degrade_threshold=None,
+):
     password = os.environ["ADMIN_PASSWORD"].encode()
     if len(password) < 16:
         raise RuntimeError("请设置至少 16 字节的维护密码")
+    catalog = Catalog(Path(os.environ["HOMETV_DATA"]))
+    feeds = subscriptions.Subscriptions(catalog, transport, interval)
+    monitor = health.HealthMonitor(
+        catalog,
+        probe=probe,
+        interval=health_interval,
+        enabled=health_enabled,
+        degrade_threshold=degrade_threshold,
+    )
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with AsyncExitStack() as stack:
+            await stack.enter_async_context(feeds.lifespan(app))
+            await stack.enter_async_context(monitor.lifespan(app))
+            yield
+
     app = FastAPI(
+        lifespan=lifespan,
         title="家视维护后台",
         docs_url=None,
         redoc_url=None,
@@ -45,8 +76,12 @@ def create_app():
     async def invalid(request, exc):
         if request.url.path.startswith("/v1/admin/groups"):
             return await error(request, HTTPException(422, "请检查家庭分组名称及覆盖配置"))
+        if request.url.path == "/v1/admin/updates":
+            return await error(request, HTTPException(422, "请检查应用版本号、名称、更新说明和安装包"))
         if request.url.path.startswith(("/v1/devices", "/v1/admin/devices")):
             return await error(request, HTTPException(422, "请检查设备编号、上限及宽限期"))
+        if request.url.path.startswith("/v1/admin/health"):
+            return await error(request, HTTPException(422, "请检查健康检测参数"))
         return await error(request, HTTPException(422, "请检查频道信息及公开播放地址"))
 
     def authenticate(
@@ -76,8 +111,6 @@ def create_app():
 
     protected = APIRouter(dependencies=[Depends(authenticate)])
 
-    catalog = Catalog(Path(os.environ["HOMETV_DATA"]))
-
     @protected.get("/channels")
     def draft():
         with catalog.transaction() as db:
@@ -91,6 +124,8 @@ def create_app():
     def publish(body: Release):
         return catalog.publish(body)
 
+    register_movies(protected, catalog)
+
     @protected.get("/releases")
     def history():
         return catalog.history()
@@ -99,6 +134,9 @@ def create_app():
     def rollback(revision: int, body: Release):
         return catalog.publish(body, restore=revision)
 
+    register_updates(app, protected, Path(os.environ["HOMETV_DATA"]) / "updates")
+    protected.include_router(feeds.router)
+    protected.include_router(monitor.router)
     mount_devices(app, protected, Path(os.environ["HOMETV_DATA"]))
     api.include_router(protected)
     app.include_router(api)

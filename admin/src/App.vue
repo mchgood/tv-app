@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import GuideEditor from "./GuideEditor.vue";
+import MovieCatalogs from "./MovieCatalogs.vue";
+import UpdatePublisher from "./UpdatePublisher.vue";
+import Subscriptions from "./Subscriptions.vue";
+import HealthPanel from "./HealthPanel.vue";
 import type { DeviceGroup, Programme } from "./api";
 import DevicePanel from "./DevicePanel.vue";
 import GroupsPanel from "./GroupsPanel.vue";
@@ -67,7 +71,7 @@ function versions() {
 function restore(id: number) {
   run(async () => {
     await ElMessageBox.confirm(
-      "将覆盖当前频道草稿并重新发布为新版本。",
+      "将覆盖当前频道及片库草稿并重新发布为新版本。",
       "恢复版本 v" + id,
       { confirmButtonText: "恢复并发布", cancelButtonText: "取消" },
     );
@@ -124,7 +128,7 @@ function signIn() {
   });
 }
 function edit(c = blank()) {
-  form.value = { group: "直播", ...c, public: false };
+  form.value = { group: "直播", familyOnly: false, ...c, public: false };
   backups.value = (c.backups ?? []).join("\n");
   editing.value = true;
 }
@@ -149,13 +153,20 @@ function submit() {
   run(async () => {
     const channels = [...state.value!.channels];
     const index = channels.findIndex((c) => c.id === form.value.id);
+    const nextBackups = backups.value
+      .split("\n")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const allUrls = new Set([form.value.url, ...nextBackups]);
+    const familyOnlyUrls = (form.value.familyOnlyUrls ?? []).filter((u) =>
+      allUrls.has(u),
+    );
     channels[index < 0 ? channels.length : index] = {
       ...form.value,
       logo: form.value.logo || undefined,
-      backups: backups.value
-        .split("\n")
-        .map((x) => x.trim())
-        .filter(Boolean),
+      backups: nextBackups,
+      familyOnly: form.value.familyOnly ? true : undefined,
+      familyOnlyUrls: familyOnlyUrls.length ? familyOnlyUrls : undefined,
     };
     await save(channels, state.value!.defaultChannelId ?? form.value.id);
   });
@@ -240,6 +251,12 @@ function publish() {
           >
         </div>
       </header>
+      <Subscriptions
+        :busy="busy"
+        :version="state.version"
+        :run="run"
+        @saved="state = $event"
+      />
       <details>
         <summary>播放策略与发布历史</summary>
         <div class="policy">
@@ -331,6 +348,18 @@ function publish() {
       <p>
         发布后，电视刷新配置即可取得新频道。已有上次观看记录时优先恢复原频道。
       </p>
+      <HealthPanel
+        :draft-version="state.version"
+        @expired="state = undefined"
+      />
+      <MovieCatalogs
+        :draft="state"
+        :busy="busy"
+        :run="run"
+        :blank="blank"
+        @saved="state = $event"
+      />
+      <UpdatePublisher :busy="busy" @publish="run" />
       <GroupsPanel
         ref="groupsPanel"
         :global-channels="state.channels"
@@ -385,6 +414,9 @@ function publish() {
         />
         <small
           >仅限获准的公开来源。请勿填写凭据、内网地址或带查询参数的链接。</small
+        >
+        <el-checkbox v-model="form.familyOnly"
+          >家庭专属频道（服务端不可达时不自动降级，以电视端为准）</el-checkbox
         >
         <el-checkbox v-model="form.public"
           >确认频道信息和线路可向所有人公开</el-checkbox

@@ -52,6 +52,15 @@ if mode == 'restart':
 PY
 }
 check_api online
+export TEST_APK="$(python3 - <<'PYTHON'
+import base64, io, zipfile
+data = io.BytesIO()
+with zipfile.ZipFile(data, 'w') as archive:
+    archive.writestr('AndroidManifest.xml', b'test')
+    archive.writestr('classes.dex', b'test')
+print(base64.b64encode(data.getvalue()).decode())
+PYTHON
+)"
 (cd admin && node smoke.mjs && node device-smoke.mjs)
 compose restart
 check_api restart

@@ -41,6 +41,15 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await click("添加片库");
+    await page.getByPlaceholder("片库名称").fill("电影库" + width);
+    await page
+      .getByPlaceholder("公开接口地址")
+      .fill("https://tv.example.org/movies");
+    await page.getByText("确认片库接口可公开").click();
+    await click("保存片库");
+    await click("停用");
+    await click("启用");
     if (width === 375) {
       await page.locator("summary").filter({ hasText: "播放策略" }).click();
       const threshold = page.locator(".policy input").first();
@@ -76,6 +85,12 @@ try {
     );
     assert.equal(data.guide.length, width === 375 ? 2 : 1);
     assert.equal(data.guide.at(-1).title, "早间新闻");
+    assert.equal(data.catalogs[0].type, "cms");
+    await click("删除片库");
+    await click("确认删除");
+    await page
+      .getByText("电影库" + width, { exact: true })
+      .waitFor({ state: "detached" });
     assert.equal(
       data.channels.find((c) => c.id === data.defaultChannelId).name,
       title,
@@ -121,10 +136,44 @@ try {
         .getByText("编辑测试", { exact: true })
         .waitFor({ state: "detached" });
       assert.equal(await page.locator("article").count(), 1);
+      await page.getByText("订阅导入与刷新").click();
+      await page
+        .getByPlaceholder("粘贴 M3U、TXT 或 JSON")
+        .fill("新闻,https://tv.example.org/a\n新闻,https://tv.example.org/b");
+      await click("预览订阅");
+      await page.getByText("合并 1 条重复项").waitFor();
+      await page.getByText("确认订阅内容可公开").click();
+      await click("导入草稿");
+      const added = page.locator("article").last();
+      await added.getByText("新闻", { exact: true }).waitFor();
+      await added.getByText("删除").click();
+      await click("确认删除");
+      await page
+        .locator("article")
+        .getByText("新闻")
+        .waitFor({ state: "detached" });
       assert.deepEqual(
         await page.evaluate(() => fetch("/config.json").then((r) => r.json())),
         data,
       );
+    }
+    if (width === 375) {
+      await page.getByText("应用更新", { exact: true }).click();
+      await page.getByLabel("版本号").fill("2");
+      await page.getByLabel("版本名称").fill("1.0");
+      await page.getByLabel("更新说明").fill("改善换台");
+      await page.getByLabel("安装包").setInputFiles({
+        name: "test.apk",
+        mimeType: "application/vnd.android.package-archive",
+        buffer: Buffer.from(process.env.TEST_APK, "base64"),
+      });
+      await click("发布应用");
+      await page.getByText("已发布 1.0（2）").waitFor();
+      const release = await page.evaluate(() =>
+        fetch("/v1/updates/latest").then((r) => r.json()),
+      );
+      assert.equal(release.mode, "recommended");
+      assert.equal(release.notes, "改善换台");
     }
     await click("退出");
     await page.close();
