@@ -2,7 +2,7 @@
 
 [首版产品与工程规格](SPEC.md) · 48 条用户故事与 14 组验收场景 · [32 张开发票据](.scratch/hometv-v1/README.md)
 
-当前处于交互原型阶段。参见[技术架构与管理后台](docs/architecture.md)和[配置分发决策](docs/adr/0001-hybrid-config.md)。
+已实现 [P2 直播核心](docs/testing/p2-acceptance-log.md)，正在开发后续票据。下文描述完整首版目标。默认构建使用占位配置，需接入可访问的配置和播放源才能收看。参见[技术架构与管理后台](docs/architecture.md)和[配置分发决策](docs/adr/0001-hybrid-config.md)。
 
 [交付计划](docs/product/roadmap.md) · [原型范围](docs/design/prototype.md) · [验收计划](docs/testing/acceptance.md) · [开发规范](AGENTS.md)
 
