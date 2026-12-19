@@ -19,10 +19,12 @@ export async function request<T>(
   const response = await fetch("/v1/admin/" + path, {
     method,
     headers: {
-      "Content-Type": "application/json",
+      ...(body instanceof FormData
+        ? {}
+        : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: "Bearer " + token } : {}),
     },
-    body: JSON.stringify(body),
+    body: body instanceof FormData ? body : JSON.stringify(body),
   });
   if (response.status === 401) token = "";
   if (!response.ok) {

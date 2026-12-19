@@ -77,6 +77,12 @@ class MainMenuOverlayController(
         }
     }
 
+    fun showUpdate(available: Boolean) {
+        val settings = itemViews[MainMenuItem.SETTINGS.ordinal]
+        settings.findViewById<TextView>(R.id.menuItemLabel).text =
+            if (available) "设置 · 有新版" else MainMenuItem.SETTINGS.title
+    }
+
     fun isVisible(): Boolean = visible
 
     fun getFocusedItem(): MainMenuItem = MainMenuItem.entries[focusedIndex]
