@@ -1,0 +1,91 @@
+import os
+import secrets
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, SecretStr
+
+from catalog import Catalog, Draft, Release
+
+
+class Login(BaseModel):
+    password: SecretStr
+
+
+def create_app():
+    password = os.environ["ADMIN_PASSWORD"].encode()
+    if len(password) < 16:
+        raise RuntimeError("请设置至少 16 字节的维护密码")
+    app = FastAPI(
+        title="家视维护后台",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url="/v1/openapi.json",
+    )
+    sessions = {}
+    api = APIRouter(prefix="/v1/admin")
+
+    @app.exception_handler(HTTPException)
+    async def error(request, exc):
+        return JSONResponse(
+            {
+                "code": str(exc.status_code),
+                "message": exc.detail,
+                "retryable": exc.status_code >= 500,
+            },
+            status_code=exc.status_code,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, exc):
+        return await error(request, HTTPException(422, "请检查频道信息及公开播放地址"))
+
+    def authenticate(
+        auth: HTTPAuthorizationCredentials | None = Depends(
+            HTTPBearer(auto_error=False)
+        ),
+    ):
+        if not auth or sessions.get(auth.credentials, 0) <= time.monotonic():
+            raise HTTPException(401, "请重新登录")
+        return auth.credentials
+
+    @api.post("/login")
+    async def login(body: Login):
+        if not secrets.compare_digest(
+            body.password.get_secret_value().encode(), password
+        ):
+            raise HTTPException(401, "维护密码错误")
+        token = secrets.token_urlsafe(32)
+        if len(sessions) >= 32:
+            sessions.pop(next(iter(sessions)))
+        sessions[token] = time.monotonic() + 28800
+        return {"token": token}
+
+    @api.post("/logout", status_code=204)
+    async def logout(token: str = Depends(authenticate)):
+        sessions.pop(token, None)
+
+    protected = APIRouter(dependencies=[Depends(authenticate)])
+
+    catalog = Catalog(Path(os.environ["HOMETV_DATA"]))
+
+    @protected.get("/channels")
+    def draft():
+        with catalog.transaction() as db:
+            return catalog.state(catalog.read(db))
+
+    @protected.put("/channels")
+    def save(body: Draft):
+        return catalog.save(body)
+
+    @protected.post("/releases")
+    def publish(body: Release):
+        return catalog.publish(body)
+
+    api.include_router(protected)
+    app.include_router(api)
+    return app

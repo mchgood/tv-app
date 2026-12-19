@@ -16,3 +16,19 @@
 schemaVersion 为协议主版本，revision 为发布序号。频道、线路和点播接口使用稳定唯一编号。频道编号、名称、分组和非空线路必填，默认频道须存在。priority 小值优先。相对资源路径相对配置地址解析。未知主版本、空频道表、重复编号、无效引用或非法超时值均拒绝替换当前配置。先校验再整体切换，保留上一版。先应用家庭限制再选择可用频道。PIN 不随公开配置下发。
 
 update.mode 取 silent、recommended 或 required。应用校验版本、包名、摘要与可信签名，异常时阻止安装。演示摘要为占位符。点播接口适配器输出作品标识、名称、年份、类型、季、集及对应线路，缺失身份信息时禁止自动跨源合并。
+
+## #10 已实现的管理接口
+
+部署入口见[部署说明](../deploy/README.md)。以本节为准，其他票据仍按上表草案。OpenAPI 位于 `/v1/openapi.json`。以下管理路径均以 `/v1/admin` 为前缀，除登录外须携带 `Authorization: Bearer <会话令牌>`。
+
+| 方法和路径 | JSON 输入 | 成功响应 |
+| --- | --- | --- |
+| POST /login | password | token，单进程内存保存，8 小时到期，最多 32 个会话，重启失效 |
+| POST /logout | 无 | 204，撤销当前会话 |
+| GET /channels | 无 | 草稿状态 |
+| PUT /channels | version、channels、defaultChannelId，整体替换草稿 | 新草稿状态，version 加一 |
+| POST /releases | version、revision | 当前草稿状态，revision 加一 |
+
+草稿状态由 version、revision、channels、defaultChannelId 组成。前两项分别是草稿和已发布配置的版本，均从 0 开始。频道字段为 id（客户端生成的 32 位小写十六进制随机值，编辑时保留）、name（1–64 字符）、url 和 public（必须为 true）。空草稿默认频道为 null，不能发布。非空时必须引用现有频道。保存和发布均须传入读到的版本，冲突返回 409，应重新读取后再操作。无效输入返回 422，登录失效返回 401。
+
+电视只读取 `GET /config.json`。首次发布前返回 404。发布后返回 schemaVersion 1、revision、defaultChannelId、channels。按数组顺序从 1 编号，分组为“直播”，每台一条线路，线路 id 为频道 id 加 `-1`，priority 为 1。其余字段沿用 Android 默认值。Nginx 禁用条件缓存，避免同秒同长度的更新被误判为 304。发布不改变上次观看优先的规则。
