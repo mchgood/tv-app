@@ -16,6 +16,8 @@ import com.hometv.app.player.DefaultMediaSourceFactoryProvider
 import com.hometv.app.player.ExoLivePlayer
 import com.hometv.app.player.LivePlayer
 import com.hometv.app.player.MediaSourceFactoryProvider
+import com.hometv.app.power.AutoStartManager
+import com.hometv.app.power.DataStoreAutoStartPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -34,6 +36,7 @@ class AppContainer(
     val mediaSourceFactoryProvider: MediaSourceFactoryProvider? = null,
     val channelMemoryStore: ChannelMemoryStore = InMemoryChannelMemoryStore(),
     val configCacheStore: ConfigCacheStore? = null,
+    val autoStartManager: AutoStartManager? = null,
 )
 
 class HomeTvApplication : Application() {
@@ -65,6 +68,10 @@ class HomeTvApplication : Application() {
         )
         val mediaSourceFactoryProvider = DefaultMediaSourceFactoryProvider(this, okHttp)
         val channelMemoryStore = DataStoreChannelMemoryStore(this)
+        val autoStartManager = AutoStartManager(
+            context = this,
+            preferences = DataStoreAutoStartPreferences.create(this),
+        )
         AppContainer(
             okHttpClient = okHttp,
             configEndpointProvider = endpointProvider,
@@ -73,6 +80,7 @@ class HomeTvApplication : Application() {
             mediaSourceFactoryProvider = mediaSourceFactoryProvider,
             channelMemoryStore = channelMemoryStore,
             configCacheStore = cacheStore,
+            autoStartManager = autoStartManager,
         )
     }
 
