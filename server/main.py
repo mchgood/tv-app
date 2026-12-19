@@ -86,6 +86,14 @@ def create_app():
     def publish(body: Release):
         return catalog.publish(body)
 
+    @protected.get("/releases")
+    def history():
+        return catalog.history()
+
+    @protected.post("/releases/{revision}/rollback")
+    def rollback(revision: int, body: Release):
+        return catalog.publish(body, restore=revision)
+
     api.include_router(protected)
     app.include_router(api)
     return app

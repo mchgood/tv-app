@@ -32,3 +32,11 @@ update.mode 取 silent、recommended 或 required。应用校验版本、包名�
 草稿状态由 version、revision、channels、defaultChannelId 组成。前两项分别是草稿和已发布配置的版本，均从 0 开始。频道字段为 id（客户端生成的 32 位小写十六进制随机值，编辑时保留）、name（1–64 字符）、url 和 public（必须为 true）。空草稿默认频道为 null，不能发布。非空时必须引用现有频道。保存和发布均须传入读到的版本，冲突返回 409，应重新读取后再操作。无效输入返回 422，登录失效返回 401。
 
 电视只读取 `GET /config.json`。首次发布前返回 404。发布后返回 schemaVersion 1、revision、defaultChannelId、channels。按数组顺序从 1 编号，分组为“直播”，每台一条线路，线路 id 为频道 id 加 `-1`，priority 为 1。其余字段沿用 Android 默认值。Nginx 禁用条件缓存，避免同秒同长度的更新被误判为 304。发布不改变上次观看优先的规则。
+
+## 频道编排与版本恢复（#11、#14）
+
+草稿频道保留 url 作为首选线路。可选 group、number、logo、backups 分别指定分类、频道号、台标和按优先级排列的备用地址。省略频道号时按列表顺序分配未占用的正整数。所有资源都受公开来源名单约束。草稿顶层可选 playback，首帧及卡顿阈值范围 1000–60000 毫秒，重试间隔 3000–300000 毫秒。
+
+管理员 GET /v1/admin/releases 按新到旧列出版本和频道数。POST /v1/admin/releases/{revision}/rollback 携带当前 version 与 revision，将选中版本的频道草稿与播放策略恢复并重新发布。并发变化返回 409，已撤销的来源不能借回滚重新公开。历史记录自启用此功能起建立。
+
+本机通过服务端编排、重复编号、来源限制、并发回滚和静态配置内容测试。桌面和手机视口、重启持久化、停止 API 后 Android JVM 读取回归通过。电视真机切换备用源待测。
