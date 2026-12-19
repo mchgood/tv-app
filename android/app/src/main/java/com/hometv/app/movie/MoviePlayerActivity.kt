@@ -1,54 +1,905 @@
 package com.hometv.app.movie
 
+import android.content.Context
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.media3.common.*
+import androidx.activity.OnBackPressedCallback
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.hometv.app.R
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
+/**
+ * 点播全屏播放器：
+ * - 电影模式：保持 #18 轻量播放语义，仅传入 "url" 即可起播，播完返回；
+ * - 电视剧模式：挂载 [SeriesPlaybackController]，支持选集起播、播完自动连播下一集、
+ *   末集友好收尾、遥控器暂停/继续/上下集/选集浮层/返回选集/退出到直播，
+ *   并向外部暴露播放状态与进度回调接口，供后续 #22（观看历史续播）与 #23（点播换源）挂载。
+ */
 class MoviePlayerActivity : ComponentActivity() {
+
     private lateinit var surface: PlayerView
-    private var player: ExoPlayer? = null
-    private var position = 0L
+    private var player: Player? = null
+    private var position: Long = 0L
+
+    private var _seriesController: SeriesPlaybackController? = null
+    val seriesController: SeriesPlaybackController?
+        get() = _seriesController
+
+    private val isSeriesMode: Boolean
+        get() = _seriesController != null
+
+    // 电视剧模式自绘遥控覆盖层组件
+    private var headerBar: LinearLayout? = null
+    private var headerTitleView: TextView? = null
+    private var headerStatusView: TextView? = null
+    private var noticeBannerView: TextView? = null
+    private var controlsBar: LinearLayout? = null
+    private var btnPlayPause: Button? = null
+    private var btnPrevEpisode: Button? = null
+    private var btnNextEpisode: Button? = null
+    private var btnOpenEpisodes: Button? = null
+    private var btnExitToLive: Button? = null
+    private var episodeDrawerOverlay: FrameLayout? = null
+    private var completionOverlay: FrameLayout? = null
+    private var completionTitleView: TextView? = null
+    private var completionSubtitleView: TextView? = null
+    private var completionReturnButton: Button? = null
+
+    private var hideControlsJob: Job? = null
+    private var hideNoticeJob: Job? = null
+    private var progressReportJob: Job? = null
+    private var userPaused: Boolean = false
+
+    fun addPlaybackObserver(observer: VodPlaybackObserver) {
+        _seriesController?.addObserver(observer)
+    }
+
+    fun removePlaybackObserver(observer: VodPlaybackObserver) {
+        _seriesController?.removeObserver(observer)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        surface = PlayerView(this)
-        setContentView(surface)
-        surface.requestFocus()
+        initSeriesControllerFromIntent()
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+        surface = PlayerView(this).apply {
+            useController = !isSeriesMode
+        }
+        root.addView(
+            surface,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+
+        if (isSeriesMode) {
+            buildSeriesOverlays(root)
+        }
+
+        setContentView(root)
+        if (!isSeriesMode) {
+            surface.requestFocus()
+        }
+
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    handleBackAction()
+                }
+            },
+        )
     }
 
     override fun onStart() {
         super.onStart()
-        player = ExoPlayer.Builder(this).build().apply {
-            surface.player = this
-            surface.setCustomErrorMessage(null)
-            addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    surface.setCustomErrorMessage("影片暂时无法播放，请按返回键重新选择")
-                }
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_ENDED) finish()
-                }
-            })
-            try {
-                setMediaItem(MediaItem.fromUri(requireNotNull(intent.getStringExtra("url"))), position)
-                prepare()
-                play()
-            } catch (_: IllegalStateException) {
-                // 未打包的媒体协议可能在创建播放源时同步失败。
-                surface.setCustomErrorMessage("无法播放此格式，请按返回键重新选择")
-            }
+        val activePlayer = playerFactoryForTest?.invoke(this)
+            ?: ExoPlayer.Builder(this).build()
+        player = activePlayer
+        surface.player = activePlayer
+        surface.setCustomErrorMessage(null)
+
+        if (isSeriesMode) {
+            bindSeriesPlayer(activePlayer)
+        } else {
+            bindMoviePlayer(activePlayer)
         }
     }
 
     override fun onStop() {
-        position = player?.currentPosition ?: 0L
+        hideControlsJob?.cancel()
+        hideNoticeJob?.cancel()
+        progressReportJob?.cancel()
+        val currentPos = player?.currentPosition?.coerceAtLeast(0L) ?: position
+        val currentDuration = player?.duration?.coerceAtLeast(0L) ?: 0L
+        position = currentPos
+        _seriesController?.onProgress(currentPos, currentDuration)
         surface.player = null
         player?.release()
         player = null
         super.onStop()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!isSeriesMode) {
+            return super.dispatchKeyEvent(event)
+        }
+        val keyCode = event.keyCode
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                handleBackAction()
+            }
+            return true
+        }
+
+        // 选集浮层或末集完成卡片展示时，方向键与确定键交由浮层自身焦点树处理
+        if (isEpisodeDrawerVisible() || isCompletionVisible()) {
+            return super.dispatchKeyEvent(event)
+        }
+
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    togglePlayPause()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    pausePlayback()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                    resumePlayback()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_NEXT,
+                KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    switchToNextEpisode()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+                KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    switchToPreviousEpisode()
+                    return true
+                }
+                KeyEvent.KEYCODE_MENU -> {
+                    openEpisodeDrawer()
+                    return true
+                }
+            }
+
+            if (!isControlsVisible()) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_CENTER,
+                    KeyEvent.KEYCODE_ENTER -> {
+                        togglePlayPause()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        openEpisodeDrawer()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP,
+                    KeyEvent.KEYCODE_DPAD_LEFT,
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        showControls(autoHide = !userPaused)
+                        btnPlayPause?.requestFocus()
+                        return true
+                    }
+                }
+            } else {
+                // 控制栏可见时重置自动隐藏倒计时，并交给控制栏按钮处理左右焦点与确定点击
+                if (!userPaused) {
+                    scheduleHideControls()
+                }
+            }
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleBackAction() {
+        if (isEpisodeDrawerVisible()) {
+            closeEpisodeDrawer()
+            return
+        }
+        finish()
+    }
+
+    private fun initSeriesControllerFromIntent() {
+        val rawSeries = intent.getStringExtra(EXTRA_SERIES_JSON) ?: return
+        val series = runCatching { seriesJson.decodeFromString<Series>(rawSeries) }.getOrNull() ?: return
+        val seasonNum = intent.getIntExtra(EXTRA_SEASON_NUMBER, series.defaultSeason().seasonNumber)
+        val epNum = intent.getIntExtra(
+            EXTRA_EPISODE_NUMBER,
+            series.findSeason(seasonNum)?.episodes?.firstOrNull()?.episodeNumber
+                ?: series.defaultSeason().episodes.first().episodeNumber,
+        )
+        val startPos = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L).coerceAtLeast(0L)
+        position = startPos
+        _seriesController = SeriesPlaybackController(
+            series = series,
+            initialSeasonNumber = seasonNum,
+            initialEpisodeNumber = epNum,
+            initialPositionMs = startPos,
+        )
+    }
+
+    private fun bindMoviePlayer(activePlayer: Player) {
+        activePlayer.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                surface.setCustomErrorMessage("影片暂时无法播放，请按返回键重新选择")
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_ENDED) finish()
+            }
+        })
+        try {
+            activePlayer.setMediaItem(
+                MediaItem.fromUri(requireNotNull(intent.getStringExtra("url"))),
+                position,
+            )
+            activePlayer.prepare()
+            activePlayer.play()
+        } catch (_: IllegalStateException) {
+            // 未打包的媒体协议可能在创建播放源时同步失败。
+            surface.setCustomErrorMessage("无法播放此格式，请按返回键重新选择")
+        }
+    }
+
+    private fun bindSeriesPlayer(activePlayer: Player) {
+        val controller = _seriesController ?: return
+        activePlayer.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                val safeMsg = "当前剧集暂时无法播放，请换一集或按返回键重新选择"
+                controller.onError(safeMsg)
+                surface.setCustomErrorMessage(safeMsg)
+                showNotice(safeMsg, autoHideMs = null)
+                showControls(autoHide = false)
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                when (state) {
+                    Player.STATE_BUFFERING -> {
+                        controller.onLoading()
+                        renderHeader(controller.currentSnapshot)
+                    }
+                    Player.STATE_READY -> {
+                        if (activePlayer.playWhenReady) {
+                            userPaused = false
+                            controller.onPlaying()
+                        } else {
+                            userPaused = true
+                            controller.onPaused()
+                        }
+                        renderHeader(controller.currentSnapshot)
+                        renderPlayPauseButton()
+                    }
+                    Player.STATE_ENDED -> handleSeriesPlaybackEnded()
+                    else -> Unit
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (controller.currentSnapshot.phase == VodPlaybackPhase.SERIES_COMPLETED) return
+                if (isPlaying) {
+                    userPaused = false
+                    controller.onPlaying()
+                } else if (activePlayer.playbackState == Player.STATE_READY) {
+                    userPaused = true
+                    controller.onPaused()
+                }
+                renderHeader(controller.currentSnapshot)
+                renderPlayPauseButton()
+            }
+        })
+
+        loadCurrentEpisode(startPositionMs = position, autoPlay = !userPaused)
+        showControls(autoHide = true)
+        startProgressReporter()
+    }
+
+    private fun loadCurrentEpisode(startPositionMs: Long, autoPlay: Boolean) {
+        val controller = _seriesController ?: return
+        val activePlayer = player ?: return
+        val snapshot = controller.currentSnapshot
+        position = startPositionMs.coerceAtLeast(0L)
+        surface.setCustomErrorMessage(null)
+        hideCompletionOverlay()
+        renderHeader(snapshot)
+        renderControlStates(snapshot)
+
+        try {
+            activePlayer.setMediaItem(MediaItem.fromUri(snapshot.activeLine.url), position)
+            activePlayer.prepare()
+            if (autoPlay) {
+                userPaused = false
+                activePlayer.play()
+            } else {
+                userPaused = true
+                activePlayer.pause()
+            }
+        } catch (_: IllegalStateException) {
+            val safeMsg = "无法播放此格式，请换一集或按返回键重新选择"
+            controller.onError(safeMsg)
+            surface.setCustomErrorMessage(safeMsg)
+            showNotice(safeMsg, autoHideMs = null)
+            showControls(autoHide = false)
+        }
+    }
+
+    private fun handleSeriesPlaybackEnded() {
+        val controller = _seriesController ?: return
+        when (val outcome = controller.onPlaybackEnded()) {
+            is PlaybackEndOutcome.PlayNext -> {
+                position = 0L
+                showNotice(outcome.notice, autoHideMs = AUTO_NEXT_NOTICE_MS)
+                loadCurrentEpisode(startPositionMs = 0L, autoPlay = true)
+            }
+            is PlaybackEndOutcome.SeriesFinished -> {
+                player?.pause()
+                userPaused = true
+                hideControls()
+                closeEpisodeDrawer()
+                showCompletionOverlay(outcome.snapshot, outcome.notice)
+            }
+        }
+    }
+
+    private fun togglePlayPause() {
+        val activePlayer = player ?: return
+        if (activePlayer.isPlaying || (!userPaused && activePlayer.playWhenReady)) {
+            pausePlayback()
+        } else {
+            resumePlayback()
+        }
+    }
+
+    private fun pausePlayback() {
+        val activePlayer = player ?: return
+        userPaused = true
+        activePlayer.pause()
+        _seriesController?.onPaused()
+        renderPlayPauseButton()
+        _seriesController?.let { renderHeader(it.currentSnapshot) }
+        showControls(autoHide = false)
+    }
+
+    private fun resumePlayback() {
+        val activePlayer = player ?: return
+        userPaused = false
+        hideCompletionOverlay()
+        activePlayer.play()
+        _seriesController?.onPlaying()
+        renderPlayPauseButton()
+        _seriesController?.let { renderHeader(it.currentSnapshot) }
+        showControls(autoHide = true)
+    }
+
+    private fun switchToNextEpisode() {
+        val controller = _seriesController ?: return
+        val next = controller.nextEpisode()
+        if (next == null) {
+            showNotice("已是最后一集", autoHideMs = 2_000L)
+            return
+        }
+        position = 0L
+        showNotice("正在播放 第${next.episodeNumber}集", autoHideMs = 2_200L)
+        loadCurrentEpisode(startPositionMs = 0L, autoPlay = true)
+    }
+
+    private fun switchToPreviousEpisode() {
+        val controller = _seriesController ?: return
+        val prev = controller.previousEpisode()
+        if (prev == null) {
+            showNotice("已是第一集", autoHideMs = 2_000L)
+            return
+        }
+        position = 0L
+        showNotice("正在播放 第${prev.episodeNumber}集", autoHideMs = 2_200L)
+        loadCurrentEpisode(startPositionMs = 0L, autoPlay = true)
+    }
+
+    private fun startProgressReporter() {
+        progressReportJob?.cancel()
+        progressReportJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(1_000L)
+                val activePlayer = player ?: continue
+                val controller = _seriesController ?: continue
+                if (activePlayer.isPlaying) {
+                    val pos = activePlayer.currentPosition.coerceAtLeast(0L)
+                    val dur = activePlayer.duration.coerceAtLeast(0L)
+                    position = pos
+                    controller.onProgress(pos, dur)
+                }
+            }
+        }
+    }
+
+    private fun buildSeriesOverlays(root: FrameLayout) {
+        val controller = _seriesController ?: return
+
+        // 1. 顶部抬头栏
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(32), dp(22), dp(32), dp(18))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xdd061322.toInt(), 0x00061322),
+            )
+        }
+        val titleTv = TextView(this).apply {
+            textSize = 24f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        val statusTv = TextView(this).apply {
+            textSize = 15f
+            setTextColor(0xffcad5e6.toInt())
+        }
+        header.addView(titleTv)
+        header.addView(statusTv)
+        root.addView(
+            header,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ),
+        )
+        headerBar = header
+        headerTitleView = titleTv
+        headerStatusView = statusTv
+
+        // 2. 连播/切换提示横幅（独立于控制栏，自动连播时清晰可见）
+        val noticeTv = TextView(this).apply {
+            textSize = 21f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(24), dp(14), dp(24), dp(14))
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(0xee0b1c33.toInt())
+                setStroke(dp(2), 0xff75bcff.toInt())
+                cornerRadius = dp(10).toFloat()
+            }
+        }
+        root.addView(
+            noticeTv,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL,
+            ).apply { topMargin = dp(88) },
+        )
+        noticeBannerView = noticeTv
+
+        // 3. 底部遥控播放控制栏
+        val controls = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(32), dp(18), dp(32), dp(24))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(0xee040c18.toInt(), 0x00040c18),
+            )
+        }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val playPause = createControlButton("暂停") { togglePlayPause() }
+        val prevBtn = createControlButton("上一集") { switchToPreviousEpisode() }
+        val nextBtn = createControlButton("下一集") { switchToNextEpisode() }
+        val episodesBtn = createControlButton("选集") { openEpisodeDrawer() }
+        val exitLiveBtn = createControlButton("退出到直播") { exitDirectlyToLive() }
+
+        listOf(playPause, prevBtn, nextBtn, episodesBtn, exitLiveBtn).forEach { btn ->
+            btnRow.addView(
+                btn,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { rightMargin = dp(14) },
+            )
+        }
+
+        val keyHint = TextView(this).apply {
+            text = "确定 暂停/继续 · 上下/频道键 切换剧集 · 菜单/下键 选集 · 返回 回到选集"
+            textSize = 14f
+            setTextColor(0xffcad5e6.toInt())
+            setPadding(0, dp(10), 0, 0)
+        }
+        controls.addView(btnRow)
+        controls.addView(keyHint)
+        root.addView(
+            controls,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ),
+        )
+        controlsBar = controls
+        btnPlayPause = playPause
+        btnPrevEpisode = prevBtn
+        btnNextEpisode = nextBtn
+        btnOpenEpisodes = episodesBtn
+        btnExitToLive = exitLiveBtn
+
+        // 4. 播放内选集浮层（默认隐藏）
+        val drawer = FrameLayout(this).apply {
+            setBackgroundColor(0xd8040912.toInt())
+            visibility = View.GONE
+            setPadding(dp(48), dp(36), dp(48), dp(36))
+        }
+        root.addView(
+            drawer,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        episodeDrawerOverlay = drawer
+
+        // 5. 最后一集播完友好收尾浮层（默认隐藏）
+        val completion = FrameLayout(this).apply {
+            setBackgroundColor(0xdd040912.toInt())
+            visibility = View.GONE
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(40), dp(32), dp(40), dp(32))
+            background = GradientDrawable().apply {
+                setColor(0xff121f32.toInt())
+                setStroke(dp(2), 0xff459fff.toInt())
+                cornerRadius = dp(14).toFloat()
+            }
+        }
+        val cTitle = TextView(this).apply {
+            text = "已播完最后一集"
+            textSize = 26f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        val cSub = TextView(this).apply {
+            textSize = 17f
+            setTextColor(0xffcad5e6.toInt())
+            setPadding(0, dp(10), 0, dp(22))
+        }
+        val cButtons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val backToEpisodes = createControlButton("返回选集") { finish() }
+        val replayBtn = createControlButton("重播本集") {
+            position = 0L
+            loadCurrentEpisode(startPositionMs = 0L, autoPlay = true)
+        }
+        val exitLiveFromEnd = createControlButton("退出到直播") { exitDirectlyToLive() }
+        listOf(backToEpisodes, replayBtn, exitLiveFromEnd).forEach { btn ->
+            cButtons.addView(
+                btn,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(dp(8), 0, dp(8), 0) },
+            )
+        }
+        card.addView(cTitle)
+        card.addView(cSub)
+        card.addView(cButtons)
+        completion.addView(
+            card,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ),
+        )
+        root.addView(
+            completion,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        completionOverlay = completion
+        completionTitleView = cTitle
+        completionSubtitleView = cSub
+        completionReturnButton = backToEpisodes
+
+        renderHeader(controller.currentSnapshot)
+        renderControlStates(controller.currentSnapshot)
+    }
+
+    private fun openEpisodeDrawer() {
+        val controller = _seriesController ?: return
+        val drawer = episodeDrawerOverlay ?: return
+        hideControls()
+        drawer.removeAllViews()
+
+        val series = controller.series
+        var viewingSeason = controller.currentSeason()
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(28), dp(24), dp(28), dp(24))
+            background = GradientDrawable().apply {
+                setColor(0xf5081322.toInt())
+                setStroke(dp(2), 0xff459fff.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+        val title = TextView(this).apply {
+            text = "${series.title} · 选集（返回键关闭）"
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 0, 0, dp(12))
+        }
+        panel.addView(title)
+
+        val gridContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        fun populateSeason(season: SeriesSeason): View? {
+            viewingSeason = season
+            gridContainer.removeAllViews()
+            var currentEpView: View? = null
+            val currentSnap = controller.currentSnapshot
+            season.episodes.chunked(5).forEach { rowEps ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                }
+                rowEps.forEach { ep ->
+                    val isCurrent = season.seasonNumber == currentSnap.seasonNumber &&
+                        ep.episodeNumber == currentSnap.episodeNumber
+                    val labelText = if (isCurrent) "${ep.shortLabel} · 播放中" else ep.shortLabel
+                    val btn = createControlButton(labelText) {
+                        val changed = controller.selectEpisode(season.seasonNumber, ep.episodeNumber)
+                        closeEpisodeDrawer()
+                        if (changed != null) {
+                            position = 0L
+                            showNotice("正在播放 第${changed.episodeNumber}集", autoHideMs = 2_000L)
+                            loadCurrentEpisode(startPositionMs = 0L, autoPlay = true)
+                        }
+                    }
+                    if (isCurrent) {
+                        btn.setTextColor(0xff75bcff.toInt())
+                        currentEpView = btn
+                    }
+                    row.addView(
+                        btn,
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            setMargins(dp(6), dp(6), dp(6), dp(6))
+                        },
+                    )
+                }
+                repeat(5 - rowEps.size) {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                }
+                gridContainer.addView(row)
+            }
+            return currentEpView
+        }
+
+        if (series.seasons.size > 1) {
+            val seasonRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, dp(10))
+            }
+            series.seasons.forEach { s ->
+                val sBtn = createControlButton(s.displayTitle) {
+                    populateSeason(s)?.requestFocus()
+                }
+                seasonRow.addView(
+                    sBtn,
+                    LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ).apply { rightMargin = dp(10) },
+                )
+            }
+            panel.addView(seasonRow)
+        }
+
+        val initialFocus = populateSeason(viewingSeason)
+        val scroll = ScrollView(this).apply {
+            isFocusable = false
+            addView(gridContainer)
+        }
+        panel.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        drawer.addView(
+            panel,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        drawer.visibility = View.VISIBLE
+        (initialFocus ?: gridContainer).requestFocus()
+    }
+
+    private fun closeEpisodeDrawer() {
+        episodeDrawerOverlay?.visibility = View.GONE
+        if (userPaused) {
+            showControls(autoHide = false)
+            btnPlayPause?.requestFocus()
+        }
+    }
+
+    private fun showCompletionOverlay(snapshot: SeriesPlaybackSnapshot, notice: String) {
+        completionTitleView?.text = "已播完最后一集"
+        completionSubtitleView?.text = "《${snapshot.seriesTitle}》${notice}"
+        completionOverlay?.visibility = View.VISIBLE
+        completionReturnButton?.requestFocus()
+    }
+
+    private fun hideCompletionOverlay() {
+        completionOverlay?.visibility = View.GONE
+    }
+
+    private fun exitDirectlyToLive() {
+        returnToLiveRequested.set(true)
+        finish()
+    }
+
+    private fun showControls(autoHide: Boolean) {
+        headerBar?.visibility = View.VISIBLE
+        controlsBar?.visibility = View.VISIBLE
+        renderPlayPauseButton()
+        _seriesController?.let {
+            renderHeader(it.currentSnapshot)
+            renderControlStates(it.currentSnapshot)
+        }
+        if (autoHide) {
+            scheduleHideControls()
+        } else {
+            hideControlsJob?.cancel()
+        }
+    }
+
+    private fun hideControls() {
+        hideControlsJob?.cancel()
+        headerBar?.visibility = View.GONE
+        controlsBar?.visibility = View.GONE
+    }
+
+    private fun scheduleHideControls() {
+        hideControlsJob?.cancel()
+        hideControlsJob = lifecycleScope.launch {
+            delay(CONTROLS_AUTO_HIDE_MS)
+            if (!userPaused && !isEpisodeDrawerVisible() && !isCompletionVisible()) {
+                hideControls()
+            }
+        }
+    }
+
+    private fun showNotice(message: String, autoHideMs: Long?) {
+        hideNoticeJob?.cancel()
+        val banner = noticeBannerView ?: return
+        banner.text = message
+        banner.visibility = View.VISIBLE
+        if (autoHideMs != null && autoHideMs > 0L) {
+            hideNoticeJob = lifecycleScope.launch {
+                delay(autoHideMs)
+                banner.visibility = View.GONE
+                _seriesController?.clearNotice()
+            }
+        }
+    }
+
+    private fun renderHeader(snapshot: SeriesPlaybackSnapshot) {
+        headerTitleView?.text = snapshot.headerTitle
+        val phaseText = when (snapshot.phase) {
+            VodPlaybackPhase.PAUSED -> "已暂停"
+            VodPlaybackPhase.LOADING -> "正在加载…"
+            VodPlaybackPhase.AUTO_NEXT -> snapshot.noticeMessage ?: "即将播放下一集"
+            VodPlaybackPhase.SERIES_COMPLETED -> "已播完最后一集"
+            VodPlaybackPhase.ERROR -> "播放异常"
+            else -> "正在播放 · 共 ${snapshot.totalEpisodesInSeason} 集"
+        }
+        headerStatusView?.text = phaseText
+    }
+
+    private fun renderPlayPauseButton() {
+        btnPlayPause?.text = if (userPaused) "继续" else "暂停"
+    }
+
+    private fun renderControlStates(snapshot: SeriesPlaybackSnapshot) {
+        btnPrevEpisode?.alpha = if (snapshot.hasPreviousEpisode) 1.0f else 0.5f
+        btnNextEpisode?.alpha = if (snapshot.hasNextEpisode) 1.0f else 0.5f
+    }
+
+    private fun isControlsVisible(): Boolean = controlsBar?.visibility == View.VISIBLE
+
+    private fun isEpisodeDrawerVisible(): Boolean = episodeDrawerOverlay?.visibility == View.VISIBLE
+
+    private fun isCompletionVisible(): Boolean = completionOverlay?.visibility == View.VISIBLE
+
+    private fun createControlButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        textSize = 18f
+        isAllCaps = false
+        setTextColor(Color.WHITE)
+        setBackgroundResource(R.drawable.bg_focus_button)
+        isFocusable = true
+        isFocusableInTouchMode = true
+        minimumHeight = dp(48)
+        setPadding(dp(18), dp(10), dp(18), dp(10))
+        setOnClickListener { onClick() }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        const val EXTRA_SERIES_JSON = "com.hometv.app.EXTRA_SERIES_JSON"
+        const val EXTRA_SEASON_NUMBER = "com.hometv.app.EXTRA_SEASON_NUMBER"
+        const val EXTRA_EPISODE_NUMBER = "com.hometv.app.EXTRA_EPISODE_NUMBER"
+        const val EXTRA_START_POSITION_MS = "com.hometv.app.EXTRA_START_POSITION_MS"
+
+        private const val AUTO_NEXT_NOTICE_MS = 3_000L
+        private const val CONTROLS_AUTO_HIDE_MS = 5_000L
+
+        private val seriesJson = Json { ignoreUnknownKeys = true }
+        private val returnToLiveRequested = AtomicBoolean(false)
+
+        /** 仅用于 Robolectric 单元测试注入受控播放内核，默认 null 使用真实 ExoPlayer。 */
+        internal var playerFactoryForTest: ((Context) -> Player)? = null
+
+        fun createSeriesIntent(
+            context: Context,
+            series: Series,
+            seasonNumber: Int = series.defaultSeason().seasonNumber,
+            episodeNumber: Int = series.defaultSeason().episodes.first().episodeNumber,
+            startPositionMs: Long = 0L,
+        ): Intent = Intent(context, MoviePlayerActivity::class.java)
+            .putExtra(EXTRA_SERIES_JSON, seriesJson.encodeToString(series))
+            .putExtra(EXTRA_SEASON_NUMBER, seasonNumber)
+            .putExtra(EXTRA_EPISODE_NUMBER, episodeNumber)
+            .putExtra(EXTRA_START_POSITION_MS, startPositionMs.coerceAtLeast(0L))
+
+        internal fun consumeReturnToLiveRequest(): Boolean =
+            returnToLiveRequested.getAndSet(false)
     }
 }
