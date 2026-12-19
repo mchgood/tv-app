@@ -3,7 +3,6 @@ package com.hometv.app.movie
 import com.hometv.app.model.familyCategories
 
 import com.hometv.app.model.CatalogSource
-import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -12,7 +11,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
@@ -21,10 +19,7 @@ import okhttp3.Request
  * 与 [MovieReader] 清晰分离电影与电视剧，禁止执行远程插件或携带凭据的地址。
  */
 object SeriesReader {
-    private val client = OkHttpClient.Builder()
-        .callTimeout(8, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .build()
+    private val client get() = VodNetwork.catalog
 
     private val htmlTagRegex = Regex("<[^<>]{1,256}>")
     private val seriesTypeHints = listOf(
@@ -54,10 +49,10 @@ object SeriesReader {
         if (!cms) {
             return parseJsonRoot(root, base, source)
         }
-        val collected = LinkedHashMap<String, Series>()
+        val collected = LinkedHashMap<Pair<String, Int?>, Series>()
         parseCmsRoot(root, base, source).forEach { item ->
-            if (!collected.containsKey(item.title)) {
-                collected[item.title] = item
+            if (!collected.containsKey(item.title to item.year)) {
+                collected[item.title to item.year] = item
             }
         }
         // 若 CMS 多页站点首页剧集不足，按二级电视剧子分类定向补拉
@@ -72,14 +67,17 @@ object SeriesReader {
                     .build()
                 val catRoot = runCatching { fetchJsonObject(catUrl) }.getOrNull() ?: continue
                 parseCmsRoot(catRoot, base, source).forEach { item ->
-                    if (!collected.containsKey(item.title)) {
-                        collected[item.title] = item
+                    if (!collected.containsKey(item.title to item.year)) {
+                        collected[item.title to item.year] = item
                     }
                 }
             }
         }
         return collected.values.take(100)
     }
+
+    internal fun searchSeries(source: CatalogSource, url: HttpUrl): List<Series> =
+        fetchJsonObject(url)?.let { parseCmsRoot(it, source.endpoint.toHttpUrl(), source) }.orEmpty()
 
     private fun hasMoreCmsCatalogPages(root: JsonObject, currentSize: Int): Boolean {
         val pageCount = (root["pagecount"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1

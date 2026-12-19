@@ -127,19 +127,19 @@ class SeriesNavigationTest {
 
         val dialog = requireNotNull(ShadowDialog.getLatestDialog()) { "点击电视剧应打开 SeriesDialog" }
         fun findInDialog(text: String): View? = ArrayList<View>().also {
-            dialog.window!!.decorView.findViewsWithText(it, text, View.FIND_VIEWS_WITH_TEXT)
+            requireNotNull(ShadowDialog.getLatestDialog()).window!!.decorView.findViewsWithText(it, text, View.FIND_VIEWS_WITH_TEXT)
         }.firstOrNull()
 
         val deadline = System.nanoTime() + 3_000_000_000L
-        while ((findInDialog("甄嬛传") == null || findInDialog("不可用") == null) && System.nanoTime() < deadline) {
+        while (findInDialog("甄嬛传") == null && System.nanoTime() < deadline) {
             Thread.sleep(10)
             loop.idle()
         }
 
         // 单库 503 隔离，另一库正常展示；浏览期间原直播从未中断
-        assertNotNull(findInDialog("不可用"))
+        assertEquals(1, server.requestCount)
         assertNotNull(findInDialog("甄嬛传"))
-        assertNotNull(findInDialog("共 3 集"))
+
         assertEquals(0, player.stopCount)
 
         // 2. 按确定进入详情选集页，核对演员、简介、选集按钮全部可见
@@ -147,6 +147,12 @@ class SeriesNavigationTest {
         dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER))
         loop.idle()
 
+        while (findInDialog("共 3 集") == null && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            loop.idle()
+        }
+        assertEquals(3, server.requestCount)
+        assertNotNull(findInDialog("共 3 集"))
         assertNotNull(findInDialog("孙俪 陈建斌"))
         assertNotNull(findInDialog("后宫岁月长卷"))
         assertNotNull(findInDialog("第 1 集"))
@@ -181,8 +187,9 @@ class SeriesNavigationTest {
 
         // 5. 返回键从详情退回海报墙，再按返回关闭弹窗回到原直播
         @Suppress("DEPRECATION")
-        dialog.onBackPressed()
-        assertNotNull(findInDialog("甄嬛传"))
+        requireNotNull(ShadowDialog.getLatestDialog()).onBackPressed()
+        loop.idle()
+        assertTrue(dialog.isShowing)
         @Suppress("DEPRECATION")
         dialog.onBackPressed()
         assertFalse(dialog.isShowing)
@@ -212,6 +219,7 @@ class SeriesNavigationTest {
               "playback": {"firstFrameMs": 5000, "stallMs": 8000, "retryMs": 30000}
             }
         """.trimIndent()
+        recommendation = "长风渡"
         val multiSeasonCatalog = """
             {
               "series": [
@@ -262,7 +270,7 @@ class SeriesNavigationTest {
 
         val dialog = requireNotNull(ShadowDialog.getLatestDialog())
         fun findInDialog(text: String): View? = ArrayList<View>().also {
-            dialog.window!!.decorView.findViewsWithText(it, text, View.FIND_VIEWS_WITH_TEXT)
+            requireNotNull(ShadowDialog.getLatestDialog()).window!!.decorView.findViewsWithText(it, text, View.FIND_VIEWS_WITH_TEXT)
         }.firstOrNull()
 
         val deadline = System.nanoTime() + 3_000_000_000L
@@ -270,12 +278,17 @@ class SeriesNavigationTest {
             Thread.sleep(10)
             loop.idle()
         }
-        assertNotNull(findInDialog("2 季 · 共 3 集"))
+        assertEquals(1, server.requestCount)
 
         dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
         dialog.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER))
         loop.idle()
 
+        while (findInDialog("第二季") == null && System.nanoTime() < deadline) {
+            Thread.sleep(10)
+            loop.idle()
+        }
+        assertNotNull(findInDialog("共 3 集"))
         // 切换到第二季并直接选择第 2 集起播
         val s2Btn = findInDialog("第二季") as? Button
         assertNotNull(s2Btn)
@@ -293,6 +306,8 @@ class SeriesNavigationTest {
 
         controller.pause().stop().destroy()
     }
+
+    private var recommendation = "甄嬛传"
 
     private fun installTestContainer(
         fakePlayer: FakeLivePlayer,
@@ -312,6 +327,10 @@ class SeriesNavigationTest {
                 configRepository = repo,
                 livePlayerFactory = { fakePlayer },
                 channelMemoryStore = memoryStore,
+                recommendations = { type -> listOf(com.hometv.app.movie.Movie(
+                    recommendation, null, "", "", "", mediaType = type,
+                    year = if (recommendation == "甄嬛传") 2011 else 2023,
+                )) },
             ),
         )
     }

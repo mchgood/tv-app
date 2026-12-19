@@ -28,6 +28,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.ui.PlayerView
 import com.hometv.app.HomeTvApplication
 import com.hometv.app.R
@@ -40,6 +42,9 @@ import com.hometv.app.history.VodWorkId
 import com.hometv.app.history.WatchHistoryRecord
 import com.hometv.app.history.WatchHistoryRecorder
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -131,6 +136,7 @@ class MoviePlayerActivity : ComponentActivity() {
         playerFactoryForTest?.let { return it(this) }
         val meter = androidx.media3.exoplayer.upstream.DefaultBandwidthMeter.Builder(this).build()
         val kernel = ExoPlayer.Builder(this, DecoderMediaCodecSelector.createRenderersFactory(this, decoder))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(VodNetwork.playback)))
             .setBandwidthMeter(meter).build()
         meter.addEventListener(android.os.Handler(mainLooper)) { elapsed, bytes, _ ->
             if (player === kernel && elapsed > 0) bandwidth = bytes * 8000L / elapsed
@@ -172,7 +178,7 @@ class MoviePlayerActivity : ComponentActivity() {
     private fun closeOptions() {
         optionsJob?.cancel()
         options.render(PlayerOptionsMenuState())
-        if (isSeriesMode) showControls(!userPaused) else surface.requestFocus()
+        if (isSeriesMode && !isEpisodeDrawerVisible() && !isCompletionVisible()) showControls(!userPaused) else surface.requestFocus()
     }
 
     private fun installOptions(root: FrameLayout) {
@@ -299,7 +305,7 @@ class MoviePlayerActivity : ComponentActivity() {
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (options.isVisible()) return options.dispatchKeyEvent(event)
-        if ((event.keyCode == KeyEvent.KEYCODE_SETTINGS || (!isSeriesMode && event.keyCode == KeyEvent.KEYCODE_MENU)) && !elderMode()) {
+        if ((event.keyCode == KeyEvent.KEYCODE_SETTINGS || event.keyCode == KeyEvent.KEYCODE_MENU) && !elderMode()) {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                 showOptions()
                 optionsJob = lifecycleScope.launch {
@@ -379,7 +385,7 @@ class MoviePlayerActivity : ComponentActivity() {
                     switchToPreviousEpisode()
                     return true
                 }
-                KeyEvent.KEYCODE_MENU -> {
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
                     openEpisodeDrawer()
                     return true
                 }
@@ -390,10 +396,6 @@ class MoviePlayerActivity : ComponentActivity() {
                     KeyEvent.KEYCODE_DPAD_CENTER,
                     KeyEvent.KEYCODE_ENTER -> {
                         togglePlayPause()
-                        return true
-                    }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> {
-                        openEpisodeDrawer()
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_UP -> {
@@ -468,6 +470,16 @@ class MoviePlayerActivity : ComponentActivity() {
             closeEpisodeDrawer()
             return
         }
+        if (!isCompletionVisible() && isControlsVisible()) {
+            hideControls()
+            hideSeekOverlay()
+            surface.requestFocus()
+            return
+        }
+        if (seekOverlay?.visibility == View.VISIBLE && !isCompletionVisible()) {
+            hideSeekOverlay()
+            return
+        }
         finish()
     }
 
@@ -535,6 +547,7 @@ class MoviePlayerActivity : ComponentActivity() {
     private var ready = false
     private var lineDialog: android.app.AlertDialog? = null
     private val routing by lazy { VodFailoverCoordinator(lifecycleScope, onLoadLine = ::loadAttempt) }
+    private var lookupJob: Job? = null
     private var failureJob: Job? = null
 
     private fun savedPosition(): Long = if (ready && !failed) player?.currentPosition?.coerceAtLeast(0L) ?: position else position
@@ -544,6 +557,7 @@ class MoviePlayerActivity : ComponentActivity() {
         listener = null
         routing.cancelSession()
         lineDialog?.dismiss()
+        lookupJob?.cancel()
         failureJob?.cancel()
         progressReportJob?.cancel()
         ready = false
@@ -552,10 +566,22 @@ class MoviePlayerActivity : ComponentActivity() {
     private fun chooseLine() {
         val options = routing.manualLineOptions()
         if (options.isEmpty()) return
-        lineDialog = android.app.AlertDialog.Builder(this).setTitle("选择线路")
-            .setItems(options.map { it.line.displayName }.toTypedArray()) { _, i ->
+        hideControlsJob?.cancel()
+        val labels = options.map {
+            val hint = when {
+                it.failedInSession -> "（上次失败）"
+                it.isCurrent -> "（当前）"
+                else -> ""
+            }
+            it.line.displayName + hint
+        }
+        lineDialog = android.app.AlertDialog.Builder(this).setTitle("换源 · 选择播放线路")
+            .setSingleChoiceItems(labels.toTypedArray(), routing.currentLineIndex) { dialog, i ->
                 routing.selectLineManually(i, savedPosition())
-            }.setNegativeButton("返回", null).show()
+                dialog.dismiss()
+            }.setNegativeButton("返回", null).setOnDismissListener {
+                if (isControlsVisible() && !userPaused && !isFinishing) scheduleHideControls()
+            }.show()
     }
 
     private fun loadCurrentEpisode(startPositionMs: Long, autoPlay: Boolean) {
@@ -572,12 +598,17 @@ class MoviePlayerActivity : ComponentActivity() {
         val identity = if (snapshot != null) VodContentIdentity(snapshot.seriesTitle, seriesController?.series?.year,
             VodMediaKind.SERIES, snapshot.seasonNumber, snapshot.episodeNumber)
             else VodContentIdentity(movie?.title.orEmpty(), movie?.year, VodMediaKind.MOVIE)
+        val container = (application as? HomeTvApplication)?.appContainer
+        val config = container?.deviceAccess?.currentConfig()
+            ?: (container?.configRepository?.configState?.value as? com.hometv.app.config.ConfigState.Ready)?.config
+        val names = config?.catalogs.orEmpty().associate { it.id to it.name }
         val lines = snapshot?.availableLines?.map {
-            VodCandidateLine(it.lineId, it.sourceId, label = it.label, url = it.url, identity = identity)
+            VodCandidateLine(it.lineId, it.sourceId, sourceName = names[it.sourceId].orEmpty(), label = it.label, url = it.url, identity = identity)
         } ?: movie?.lines?.takeIf { it.isNotEmpty() } ?: listOf(VodCandidateLine("default",
             url = intent.getStringExtra("url") ?: return finish(), identity = identity))
         val initial = snapshot?.activeLineIndex ?: lines.indexOfFirst { it.url == movie?.url }.coerceAtLeast(0)
         routing.startSession(identity, lines, initial, position)
+        lookupBackups(identity, lines)
         failureJob = lifecycleScope.launch {
             routing.state.collect { state ->
                 if (state is VodFailoverState.AllLinesFailed) {
@@ -596,6 +627,33 @@ class MoviePlayerActivity : ComponentActivity() {
             while (isActive) {
                 delay(1000)
                 if (ready && !failed && player?.isPlaying == true) report(false)
+            }
+        }
+    }
+
+    private fun lookupBackups(identity: VodContentIdentity, lines: List<VodCandidateLine>) {
+        val container = (application as? HomeTvApplication)?.appContainer ?: return
+        val config = container.deviceAccess?.currentConfig()
+            ?: (container.configRepository.configState.value as? com.hometv.app.config.ConfigState.Ready)?.config
+            ?: return
+        val known = lines.map { it.sourceId }.toSet()
+        lookupJob = lifecycleScope.launch {
+            val limit = kotlinx.coroutines.sync.Semaphore(3)
+            config.catalogs.filter { it.type == "cms" && it.id !in known }.forEach { source ->
+                launch lookup@{
+                    val extra = limit.withPermit {
+                        withContext(Dispatchers.IO) {
+                            runCatching { VodAggregation.lookup(source, identity, config.family) }.getOrDefault(emptyList())
+                        }
+                    }
+                    if (!isActive) return@lookup
+                    routing.appendVerified(extra) { candidates ->
+                        activeMovieMetadata = activeMovieMetadata?.copy(lines = candidates)
+                        seriesController?.updateCurrentLines(candidates.map {
+                            EpisodeLine(it.lineId, it.sourceId, it.label, it.url)
+                        })
+                    }
+                }
             }
         }
     }
@@ -654,7 +712,8 @@ class MoviePlayerActivity : ComponentActivity() {
         failed = false
         position = command.resumePositionMs
         activeMovieMetadata = activeMovieMetadata?.copy(url = command.line.url)
-        surface.setCustomErrorMessage(null)
+        val action = if (command.isAutoFailover) "正在换源" else "正在连接"
+        surface.setCustomErrorMessage("$action · ${command.line.displayName}")
         seriesController?.let { controller ->
             if (controller.currentSnapshot.activeLineIndex != command.lineIndex) controller.selectLine(command.lineIndex, position)
             renderHeader(controller.currentSnapshot)
@@ -668,6 +727,9 @@ class MoviePlayerActivity : ComponentActivity() {
                 ready = false
                 position = at
                 surface.post { if (valid()) routing.onPlaybackError(id, at) }
+            }
+            override fun onRenderedFirstFrame() {
+                if (valid()) surface.setCustomErrorMessage(null)
             }
             override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
                 if (!valid() || videoSize.height == 0) return
@@ -702,6 +764,7 @@ class MoviePlayerActivity : ComponentActivity() {
                         seriesController?.onLoading()
                     }
                     Player.STATE_READY -> {
+                        if (current !is ExoPlayer) surface.setCustomErrorMessage(null)
                         val target = routing.onPlaybackReady(id, current.duration, current !is ExoPlayer || current.isCurrentMediaItemSeekable, current.playWhenReady)
                         ready = true
                         if (target != null && target > 0) current.seekTo(target)
@@ -897,9 +960,10 @@ class MoviePlayerActivity : ComponentActivity() {
         val prevBtn = createControlButton("上一集") { switchToPreviousEpisode() }
         val nextBtn = createControlButton("下一集") { switchToNextEpisode() }
         val episodesBtn = createControlButton("选集") { openEpisodeDrawer() }
+        val sourcesBtn = createControlButton("换源") { chooseLine() }
         val exitLiveBtn = createControlButton("退出到直播") { exitDirectlyToLive() }
 
-        listOf(playPause, prevBtn, nextBtn, episodesBtn, exitLiveBtn).forEach { btn ->
+        listOf(playPause, prevBtn, nextBtn, episodesBtn, sourcesBtn, exitLiveBtn).forEach { btn ->
             btnRow.addView(
                 btn,
                 LinearLayout.LayoutParams(
@@ -932,7 +996,7 @@ class MoviePlayerActivity : ComponentActivity() {
         seriesControlTimeView = ctrlTime
 
         val keyHint = TextView(this).apply {
-            text = "←/→ 快退快进 · 确定 暂停/继续 · 上键 控制栏 · 下键/菜单 选集 · 返回 退出"
+            text = "左右 快退快进 · 上键 控制栏 · 下键 选集 · 菜单 播放设置 · 返回 收起"
             textSize = 14f
             setTextColor(0xffcad5e6.toInt())
             setPadding(0, dp(10), 0, 0)
@@ -1222,7 +1286,7 @@ class MoviePlayerActivity : ComponentActivity() {
             text = if (isSeriesMode) {
                 "←/→ 快退快进（长按加速） · 确定 暂停/继续 · 上键 控制栏 · 下键 选集"
             } else {
-                "←/→ 快退快进（长按加速） · 确定 暂停/继续 · 菜单 播放设置 · 返回 退出"
+                "←/→ 快退快进（长按加速） · 确定 暂停/继续 · 菜单 换源与设置 · 返回 收起"
             }
             textSize = 14f
             setTextColor(0xffcad5e6.toInt())

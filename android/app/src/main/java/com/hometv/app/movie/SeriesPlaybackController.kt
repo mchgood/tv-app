@@ -124,6 +124,7 @@ class SeriesPlaybackController(
     private val localObservers = CopyOnWriteArrayList<VodPlaybackObserver>()
     private val orderedSeasons: List<SeriesSeason> = series.seasons.sortedBy { it.seasonNumber }
 
+    private val enrichedEpisodes = mutableMapOf<Pair<Int, Int>, SeriesEpisode>()
     private var seasonIdx: Int
     private var episodeIdx: Int
     private var lineIdx: Int
@@ -167,7 +168,13 @@ class SeriesPlaybackController(
 
     fun currentSeason(): SeriesSeason = orderedSeasons[seasonIdx]
 
-    fun currentEpisode(): SeriesEpisode = currentSeason().episodes[episodeIdx]
+
+    fun currentEpisode(): SeriesEpisode = enrichedEpisodes[seasonIdx to episodeIdx] ?: currentSeason().episodes[episodeIdx]
+
+    internal fun updateCurrentLines(lines: List<EpisodeLine>) {
+        enrichedEpisodes[seasonIdx to episodeIdx] = currentEpisode().copy(lines = lines)
+        _snapshot.value = currentSnapshot.copy(availableLines = lines)
+    }
 
     fun currentLine(): EpisodeLine = currentEpisode().lines[lineIdx]
 
@@ -376,7 +383,7 @@ class SeriesPlaybackController(
         noticeMessage: String?,
     ): SeriesPlaybackSnapshot {
         val season = orderedSeasons[seasonIdx]
-        val episode = season.episodes[episodeIdx]
+        val episode = currentEpisode()
         val safeLineIdx = lineIdx.coerceIn(0, episode.lines.lastIndex)
         return SeriesPlaybackSnapshot(
             seriesId = series.id,

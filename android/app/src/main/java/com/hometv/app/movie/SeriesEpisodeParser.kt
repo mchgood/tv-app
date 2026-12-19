@@ -139,6 +139,7 @@ object SeriesEpisodeParser {
             }
         }
 
+        bucket.values.forEach { episode -> episode.lines.sortBy { VodAggregation.directFirst(it.url) } }
         return buildSortedSeasons(bucket.values)
     }
 

@@ -69,6 +69,8 @@ class AppContainer(
     val diagnosticsReporter: PlaybackDiagnosticsReporter? = null,
     val watchHistoryStore: WatchHistoryStore = InMemoryWatchHistoryStore(),
     val vodFavoritesStore: VodFavoritesStore = InMemoryVodFavoritesStore(),
+    val recommendations: (com.hometv.app.movie.CatalogMediaType) -> List<com.hometv.app.movie.Movie> =
+        com.hometv.app.movie.DoubanRecommendations::read,
 )
 
 class HomeTvApplication : Application() {

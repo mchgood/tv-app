@@ -92,7 +92,8 @@ class MovieDialogFilterTest {
         val loop = shadowOf(activity.mainLooper)
         val dialog = MovieDialog(
             host = activity,
-            sources = listOf(CatalogSource("m1", "json", server.url("/movies").toString())),
+            sources = emptyList(),
+            reader = { MovieReader.read(CatalogSource("m1", "json", server.url("/movies").toString()), it) },
         )
         dialog.show()
         loop.idle()
@@ -112,9 +113,9 @@ class MovieDialogFilterTest {
         pressKey(dialog, loop, KeyEvent.KEYCODE_DPAD_RIGHT)
         pressKey(dialog, loop, KeyEvent.KEYCODE_DPAD_RIGHT)
         pressKey(dialog, loop, KeyEvent.KEYCODE_DPAD_RIGHT)
-        assertTrue(findByText(dialog, "排序：最近更新")!!.isFocused)
+        assertTrue(findByText(dialog, "排序：豆瓣推荐")!!.isFocused)
         pressKey(dialog, loop, KeyEvent.KEYCODE_DPAD_CENTER)
-        assertNotNull(findByText(dialog, "排序：热度"))
+        assertNotNull(findByText(dialog, "排序：评分"))
 
         // 热度排序即时生效：山海之间(15000) > 星际漫游(8000) > 深海回声(5000)
         assertEquals(listOf("山海之间", "星际漫游", "深海回声"), gridTitles(grid))
@@ -187,7 +188,8 @@ class MovieDialogFilterTest {
         val loop = shadowOf(activity.mainLooper)
         val dialog = MovieDialog(
             host = activity,
-            sources = listOf(CatalogSource("m2", "json", server.url("/movies").toString())),
+            sources = emptyList(),
+            reader = { MovieReader.read(CatalogSource("m2", "json", server.url("/movies").toString()), it) },
         )
         dialog.show()
         loop.idle()
@@ -279,7 +281,8 @@ class MovieDialogFilterTest {
         val loop = shadowOf(activity.mainLooper)
         val dialog = MovieDialog(
             host = activity,
-            sources = listOf(CatalogSource("s1", "cms", server.url("/cms").toString())),
+            sources = emptyList(),
+            reader = { MovieReader.read(CatalogSource("s1", "cms", server.url("/cms").toString()), it) },
             mediaType = CatalogMediaType.SERIES,
         )
         dialog.show()
@@ -359,7 +362,8 @@ class MovieDialogFilterTest {
         val loop = shadowOf(activity.mainLooper)
         val dialog = MovieDialog(
             host = activity,
-            sources = listOf(CatalogSource("m3", "json", server.url("/movies").toString())),
+            sources = emptyList(),
+            reader = { MovieReader.read(CatalogSource("m3", "json", server.url("/movies").toString()), it) },
         )
         dialog.show()
         loop.idle()
@@ -383,7 +387,7 @@ class MovieDialogFilterTest {
 
         pressKey(dialog, loop, KeyEvent.KEYCODE_DPAD_RIGHT)
         pressKey(dialog, loop, KeyEvent.KEYCODE_DPAD_CENTER)
-        assertNotNull(findByText(dialog, "排序：热度"))
+        assertNotNull(findByText(dialog, "排序：评分"))
         assertEquals(2, grid.adapter.count)
 
         dialog.dismiss()

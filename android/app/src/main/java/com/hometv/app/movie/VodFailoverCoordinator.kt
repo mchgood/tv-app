@@ -423,6 +423,25 @@ class VodFailoverCoordinator(
         )
     }
 
+    /** 只追加通过核验的新地址。首选已失败时从新线路恢复，正常播放时不抢播。 */
+    fun appendVerified(lines: List<VodCandidateLine>, beforeLoad: (List<VodCandidateLine>) -> Unit = {}) {
+        val target = targetIdentity ?: return
+        if (activeSessionId == 0L) return
+        val seen = candidates.mapTo(mutableSetOf()) { it.url }
+        val extra = lines.filter {
+            VodFailoverIdentityGuard.verify(target, it) is VodIdentityCheckResult.Verified && seen.add(it.url)
+        }
+        if (extra.isEmpty()) return
+        val next = candidates.size
+        candidates = candidates + extra
+        identityChecks = identityChecks + extra.map { VodIdentityCheckResult.Verified }
+        beforeLoad(candidates)
+        if (_state.value is VodFailoverState.AllLinesFailed && !isPaused) {
+            launchLineAttempt(activeSessionId, next, savedPositionMs, true, false,
+                "正在切换至 ${extra.first().displayName}", true)
+        }
+    }
+
     /**
      * 播放器汇报当前播放进度。
      * 仅在当前有效尝试已就绪且完成初始进度恢复后更新 [savedPositionMs]，
@@ -715,7 +734,7 @@ class VodFailoverCoordinator(
         val startSearch = if (excludeIndex >= 0) excludeIndex + 1 else 0
         // 先按顺序向后查找，再环绕检查起始前的其他已核验备用线路（支持从非第 0 条起播时切回前面的有效线路）
         val searchOrder = (startSearch until candidates.size) + (0 until startSearch.coerceAtMost(candidates.size))
-        return searchOrder.firstOrNull { idx ->
+        return searchOrder.sortedBy { VodAggregation.directFirst(candidates[it].url) }.firstOrNull { idx ->
             idx != excludeIndex &&
                 idx !in failedLineIndices &&
                 identityChecks.getOrNull(idx) is VodIdentityCheckResult.Verified

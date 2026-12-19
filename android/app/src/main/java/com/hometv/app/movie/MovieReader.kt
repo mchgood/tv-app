@@ -1,7 +1,6 @@
 package com.hometv.app.movie
 
 import com.hometv.app.model.CatalogSource
-import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -10,7 +9,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
@@ -31,11 +29,11 @@ data class Movie(
     val sourceId: String = "",
     val sourceName: String = "",
     val lines: List<VodCandidateLine> = emptyList(),
+    override val recommendationRank: Int? = null,
 ) : CatalogFilterable
 
 object MovieReader {
-    private val client = OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS)
-        .followRedirects(false).build()
+    private val client get() = VodNetwork.catalog
     private val tags = Regex("<[^<>]{1,256}>")
     private val seriesTypeKeywords = listOf(
         "连续剧", "电视剧", "国产剧", "港台剧", "日韩剧", "欧美剧", "海外剧", "泰剧", "综艺", "动漫", "短剧",
@@ -63,10 +61,10 @@ object MovieReader {
                 (root["series"] ?: root["items"])?.jsonArray ?: return emptyList()
             else -> root.getValue("movies").jsonArray
         }
-        val collected = LinkedHashMap<String, Movie>()
+        val collected = LinkedHashMap<Pair<String, Int?>, Movie>()
         parseRows(initialRows, cms, base, source, mediaType).forEach { movie ->
-            if (!collected.containsKey(movie.title)) {
-                collected[movie.title] = movie
+            if (!collected.containsKey(movie.title to movie.year)) {
+                collected[movie.title to movie.year] = movie
             }
         }
         // 苹果 CMS 采集站第 1 页混合更新常以剧集/短剧/综艺为主；仅当远端存在多页或满页数据时按二级电影子分类定向补拉
@@ -85,13 +83,18 @@ object MovieReader {
                     fetchJsonObject(catUrl)["list"]?.jsonArray
                 }.getOrNull() ?: continue
                 parseRows(catRows, cms = true, base = base, source = source, mediaType = mediaType).forEach { movie ->
-                    if (!collected.containsKey(movie.title)) {
-                        collected[movie.title] = movie
+                    if (!collected.containsKey(movie.title to movie.year)) {
+                        collected[movie.title to movie.year] = movie
                     }
                 }
             }
         }
         return collected.values.take(100)
+    }
+
+    internal fun searchMovies(source: CatalogSource, url: okhttp3.HttpUrl): List<Movie> {
+        val rows = fetchJsonObject(url)["list"] as? JsonArray ?: return emptyList()
+        return parseRows(rows, true, source.endpoint.toHttpUrl(), source, CatalogMediaType.MOVIE)
     }
 
     private fun hasMoreCmsCatalogPages(root: JsonObject, currentSize: Int): Boolean {
@@ -253,6 +256,7 @@ object MovieReader {
                 }
             }
 
+            if (cms) collectedLines.sortBy { VodAggregation.directFirst(it.url) }
             val primaryLine = collectedLines.firstOrNull() ?: return@mapIndexedNotNull null
             Movie(
                 title = title,

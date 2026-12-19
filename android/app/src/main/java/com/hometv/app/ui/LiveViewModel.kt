@@ -400,7 +400,7 @@ class LiveViewModel(
             MainMenuItem.LIVE_TV -> closeOverlay()
             MainMenuItem.MOVIES -> {
                 val config = uiState.value.config
-                if (config == null || !config.features.movies || config.catalogs.isEmpty() || onOpenMovies == null) {
+                if (config == null || !config.features.movies || onOpenMovies == null) {
                     showToast("暂无可用电影片库")
                 } else {
                     closeOverlay()
@@ -409,7 +409,7 @@ class LiveViewModel(
             }
             MainMenuItem.SERIES -> {
                 val config = uiState.value.config
-                if (config == null || !config.features.series || config.catalogs.isEmpty() || onOpenSeries == null) {
+                if (config == null || !config.features.series || onOpenSeries == null) {
                     showToast("暂无可用电视剧片库")
                 } else {
                     closeOverlay()

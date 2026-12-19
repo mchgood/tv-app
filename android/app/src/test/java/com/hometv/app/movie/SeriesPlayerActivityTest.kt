@@ -175,6 +175,20 @@ class SeriesPlayerActivityTest {
         assertEquals(VodPlaybackPhase.PAUSED, activity.seriesController!!.currentSnapshot.phase)
         assertNotNull(findVisibleViewWithText(activity, "继续"))
 
+        assertNotNull(findVisibleViewWithText(activity, "换源"))
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
+        loop.idle()
+        assertNotNull(findVisibleViewWithText(activity, "解码方式"))
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+        loop.idle()
+        assertFalse(activity.isFinishing)
+        assertNotNull(findVisibleViewWithText(activity, "继续"))
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+        loop.idle()
+        assertFalse(activity.isFinishing)
+        assertFalse(fakePlayer.playWhenReady)
+        assertEquals(null, findVisibleViewWithText(activity, "继续"))
+
         // 2. 再次按暂停/继续键恢复播放
         activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
         loop.idle()
@@ -187,8 +201,8 @@ class SeriesPlayerActivityTest {
         assertEquals(1, activity.seriesController!!.currentSnapshot.episodeNumber)
         assertEquals("https://demo.invalid/ep1.m3u8", fakePlayer.loadedUrls.last())
 
-        // 4. 遥控器菜单键调出播放内选集浮层 -> 选中第 3 集起播
-        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
+        // 4. 遥控器下键调出播放内选集浮层 -> 选中第 3 集起播
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
         loop.idle()
         val ep3Button = findVisibleViewWithText(activity, "第 3 集") as? Button
         assertNotNull("选集浮层应展示第 3 集按钮", ep3Button)
@@ -198,7 +212,7 @@ class SeriesPlayerActivityTest {
         assertEquals("https://demo.invalid/ep3.m3u8", fakePlayer.loadedUrls.last())
 
         // 5. 再次调出选集浮层 -> 第一次按返回仅关闭选集浮层，不退出播放；第二次按返回退出播放
-        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU))
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN))
         loop.idle()
         assertNotNull(findVisibleViewWithText(activity, "选集（返回键关闭）"))
 
@@ -214,11 +228,59 @@ class SeriesPlayerActivityTest {
         loop.idle()
         assertFalse(fakePlayer.playWhenReady)
 
-        // 按返回键退出播放器
+        // 暂停时先收起工具栏，再返回退出播放器
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
+        loop.idle()
+        assertFalse(activity.isFinishing)
+        assertFalse(fakePlayer.playWhenReady)
         activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK))
         loop.idle()
         assertTrue(activity.isFinishing)
 
+        controller.pause().stop().destroy()
+    }
+
+    @Test
+    fun 暂停时控制栏换源与设置切线都保留当前集和进度() {
+        val fake = FakeVodPlayer()
+        MoviePlayerActivity.playerFactoryForTest = { fake.asPlayer() }
+        val show = sampleSeries()
+        val second = show.findEpisode(1, 2)!!
+        val backup = EpisodeLine("backup", "src2", "备用", "https://demo.invalid/backup.m3u8")
+        val series = show.copy(seasons = listOf(SeriesSeason(1, episodes = listOf(
+            second.copy(lines = second.lines + backup),
+        ))))
+        val intent = MoviePlayerActivity.createSeriesIntent(ApplicationProvider.getApplicationContext(), series)
+        val controller = Robolectric.buildActivity(MoviePlayerActivity::class.java, intent).setup()
+        val activity = controller.get()
+        val loop = shadowOf(activity.mainLooper)
+        fun press(code: Int) {
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+            loop.idle()
+        }
+        fake.emitState(Player.STATE_READY, playing = true)
+        fake.currentPosition = 145_000
+        press(KeyEvent.KEYCODE_MEDIA_PAUSE)
+        requireNotNull(findVisibleViewWithText(activity, "换源")).performClick()
+        loop.idle()
+        val dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        dialog.listView.performItemClick(null, 1, 1)
+        loop.idle()
+        assertEquals(backup.url, fake.loadedUrls.last())
+        assertEquals(145_000L, fake.currentPosition)
+        assertFalse(fake.playWhenReady)
+        press(KeyEvent.KEYCODE_SETTINGS)
+        assertNotNull(findVisibleViewWithText(activity, "播放线路"))
+        press(KeyEvent.KEYCODE_DPAD_RIGHT)
+        assertEquals(second.primaryUrl, fake.loadedUrls.last())
+        assertEquals(145_000L, fake.currentPosition)
+        assertEquals(2, activity.seriesController!!.currentSnapshot.episodeNumber)
+        assertFalse(fake.playWhenReady)
+        press(KeyEvent.KEYCODE_BACK)
+        press(KeyEvent.KEYCODE_BACK)
+        assertFalse(activity.isFinishing)
+        assertEquals(null, findVisibleViewWithText(activity, "换源"))
         controller.pause().stop().destroy()
     }
 

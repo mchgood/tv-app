@@ -219,8 +219,8 @@ class MainActivity : AppCompatActivity() {
             onItemSelected = { item ->
                 viewModel.onMainMenuItemSelected(
                     item = item,
-                    onOpenMovies = { com.hometv.app.movie.MovieDialog(this, it, family = viewModel.uiState.value.config!!.family).also { catalogDialog = it; it.show() } },
-                    onOpenSeries = { com.hometv.app.movie.SeriesDialog(this, it, family = viewModel.uiState.value.config!!.family).also { catalogDialog = it; it.show() } },
+                    onOpenMovies = { com.hometv.app.movie.MovieDialog(this, it, reader = container.recommendations, family = viewModel.uiState.value.config!!.family).also { catalogDialog = it; it.show() } },
+                    onOpenSeries = { com.hometv.app.movie.MovieDialog(this, it, com.hometv.app.movie.CatalogMediaType.SERIES, reader = container.recommendations, family = viewModel.uiState.value.config!!.family).also { catalogDialog = it; it.show() } },
                     onOpenSearch = { catalogs -> openSearchDialog(catalogs) },
                     onOpenHistory = {
                         com.hometv.app.ui.overlay.showLibrary(this, container) { type, title ->

@@ -233,7 +233,7 @@ class CatalogFilterBar(
         categoryButton.text = "类型：${currentState.category ?: "全部"}"
         areaButton.text = "地区：${currentState.area ?: "全部"}"
         yearButton.text = "年份：${currentState.year?.toString() ?: "全部"}"
-        sortButton.text = "排序：${currentState.sortOrder.label}"
+        sortButton.text = if (currentState.sortOrder == CatalogSortOrder.RECENT_UPDATE) "排序：豆瓣推荐" else "排序：评分"
         resetButton.text = "重置筛选"
         refreshButtonStyles()
     }

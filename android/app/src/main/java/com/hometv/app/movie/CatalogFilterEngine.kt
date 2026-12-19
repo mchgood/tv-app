@@ -30,6 +30,7 @@ enum class CatalogSortOrder(val label: String) {
  */
 interface CatalogFilterable {
     val title: String
+    val recommendationRank: Int? get() = null
     val categories: List<String>
     val area: String
     val year: Int?
@@ -119,6 +120,10 @@ object CatalogFilterEngine {
                 (targetYear == null || item.year == targetYear)
         }
 
+        if (items.firstOrNull()?.recommendationRank != null) {
+            return if (state.sortOrder == CatalogSortOrder.RECENT_UPDATE) filtered
+                else filtered.sortedByDescending { it.popularity }
+        }
         val comparator = when (state.sortOrder) {
             CatalogSortOrder.RECENT_UPDATE -> compareByDescending<T> { it.updatedAtEpochSec }
                 .thenByDescending { it.year ?: Int.MIN_VALUE }

@@ -123,8 +123,8 @@ class PlayerOptionsMenuController(
         currentState = state
         val context = binding.playerOptionsOverlayRoot.context
 
-        // 行显隐：直播展示线路与刷新配置、隐藏倍速；点播展示倍速、隐藏线路与刷新配置
-        binding.playerOptionsRowLine.visibility = if (!state.isVod) View.VISIBLE else View.GONE
+        // 行显隐：直播显示线路与刷新配置，点播有多条线路时也可换源
+        binding.playerOptionsRowLine.visibility = if (!state.isVod || state.lines.size > 1) View.VISIBLE else View.GONE
         binding.playerOptionsRowSpeed.visibility = if (state.isVod) View.VISIBLE else View.GONE
         binding.playerOptionsRowRefreshConfig.visibility =
             if (!state.isVod && onRefreshConfig != null) View.VISIBLE else View.GONE

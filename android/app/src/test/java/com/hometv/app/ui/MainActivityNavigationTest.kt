@@ -152,14 +152,17 @@ class MainActivityNavigationTest {
         shadowOf(activity.mainLooper).idle()
         assertTrue(itemsContainer.getChildAt(0).isSelected)
 
-        // 向下移动至“电影”并按确定 -> 友好中文提示，不中断直播
+        // 向下移动至“电影”并按确定 -> 无片库也能打开推荐，不中断直播
         assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)))
         shadowOf(activity.mainLooper).idle()
         assertTrue(itemsContainer.getChildAt(1).isSelected)
         sendShortCenterClick(activity)
         shadowOf(activity.mainLooper).idle()
-        assertEquals(View.VISIBLE, toastView.visibility)
-        assertFalse(toastView.text.isNullOrBlank())
+        val wall = requireNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog())
+        assertTrue(wall.isShowing)
+        wall.dismiss()
+        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT))
+        shadowOf(activity.mainLooper).idle()
         assertEquals(0, fakePlayer.stopCount)
 
         // 连续向下到达末项“设置”，继续按下停留在末项无死角
@@ -392,6 +395,7 @@ class MainActivityNavigationTest {
                 configRepository = repo,
                 livePlayerFactory = { fakePlayer },
                 channelMemoryStore = memoryStore,
+                recommendations = { listOf(com.hometv.app.movie.Movie("星海", null, "", "", "", year = 2022)) },
             ),
         )
     }
@@ -405,7 +409,7 @@ class MainActivityNavigationTest {
         """)
         server.enqueue(MockResponse().setBody(config))
         server.enqueue(MockResponse().setResponseCode(503))
-        server.enqueue(MockResponse().setBody("""{"movies":[{"title":"星海","actors":"李明","summary":"远航","url":"/film.mp4"}]}"""))
+        server.enqueue(MockResponse().setBody("""{"movies":[{"title":"星海","year":2022,"actors":"李明","summary":"远航","url":"/film.mp4"}]}"""))
         val player = FakeLivePlayer()
         installTestContainer(player, InMemoryChannelMemoryStore())
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
@@ -425,11 +429,11 @@ class MainActivityNavigationTest {
             dialog.window!!.decorView.findViewsWithText(it, label, View.FIND_VIEWS_WITH_TEXT)
         }.firstOrNull()
         val until = System.nanoTime() + 3_000_000_000L
-        while ((find("星海") == null || find("不可用") == null) && System.nanoTime() < until) {
+        while (find("星海") == null && System.nanoTime() < until) {
             Thread.sleep(10)
             loop.idle()
         }
-        assertNotNull(find("不可用"))
+        assertEquals(1, server.requestCount)
         assertNotNull(find("星海"))
         assertEquals(0, player.stopCount)
         fun center() {
@@ -439,6 +443,11 @@ class MainActivityNavigationTest {
             loop.idle()
         }
         center()
+        while (find("李明") == null && System.nanoTime() < until) {
+            Thread.sleep(10)
+            loop.idle()
+        }
+        assertEquals(3, server.requestCount)
         assertNotNull(find("李明"))
         assertNotNull(find("远航"))
         assertTrue(find("播放")!!.isFocused)
