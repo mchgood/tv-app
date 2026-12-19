@@ -56,7 +56,9 @@ object SeriesReader {
         }
         val collected = LinkedHashMap<String, Series>()
         parseCmsRoot(root, base, source).forEach { item ->
-            collected.putIfAbsent(item.title, item)
+            if (!collected.containsKey(item.title)) {
+                collected[item.title] = item
+            }
         }
         // 若 CMS 多页站点首页剧集不足，按二级电视剧子分类定向补拉
         val initialCount = (root["list"] as? JsonArray)?.size ?: 0
@@ -70,7 +72,9 @@ object SeriesReader {
                     .build()
                 val catRoot = runCatching { fetchJsonObject(catUrl) }.getOrNull() ?: continue
                 parseCmsRoot(catRoot, base, source).forEach { item ->
-                    collected.putIfAbsent(item.title, item)
+                    if (!collected.containsKey(item.title)) {
+                        collected[item.title] = item
+                    }
                 }
             }
         }

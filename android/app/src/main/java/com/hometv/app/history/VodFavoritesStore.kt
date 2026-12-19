@@ -270,7 +270,10 @@ private fun normalizeFavoritesList(items: List<VodFavoriteItem>): List<VodFavori
     items
         .filter { it.workId.isNotBlank() && it.title.isNotBlank() }
         .forEach { item ->
-            deduped.putIfAbsent(item.workId.trim(), item.copy(workId = item.workId.trim()))
+            val key = item.workId.trim()
+            if (!deduped.containsKey(key)) {
+                deduped[key] = item.copy(workId = key)
+            }
         }
     return deduped.values.toList()
 }

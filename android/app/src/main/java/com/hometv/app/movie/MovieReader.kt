@@ -65,7 +65,9 @@ object MovieReader {
         }
         val collected = LinkedHashMap<String, Movie>()
         parseRows(initialRows, cms, base, source, mediaType).forEach { movie ->
-            collected.putIfAbsent(movie.title, movie)
+            if (!collected.containsKey(movie.title)) {
+                collected[movie.title] = movie
+            }
         }
         // 苹果 CMS 采集站第 1 页混合更新常以剧集/短剧/综艺为主；仅当远端存在多页或满页数据时按二级电影子分类定向补拉
         if (cms && mediaType == CatalogMediaType.MOVIE &&
@@ -83,7 +85,9 @@ object MovieReader {
                     fetchJsonObject(catUrl)["list"]?.jsonArray
                 }.getOrNull() ?: continue
                 parseRows(catRows, cms = true, base = base, source = source, mediaType = mediaType).forEach { movie ->
-                    collected.putIfAbsent(movie.title, movie)
+                    if (!collected.containsKey(movie.title)) {
+                        collected[movie.title] = movie
+                    }
                 }
             }
         }

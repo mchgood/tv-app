@@ -357,7 +357,10 @@ private fun normalizeHistoryList(
         .filter { it.workId.isNotBlank() && it.title.isNotBlank() }
         .sortedByDescending { it.watchedAtMs }
         .forEach { record ->
-            deduped.putIfAbsent(record.workId.trim(), record.copy(workId = record.workId.trim()))
+            val key = record.workId.trim()
+            if (!deduped.containsKey(key)) {
+                deduped[key] = record.copy(workId = key)
+            }
         }
     return deduped.values.take(maxRecords.coerceAtLeast(1))
 }

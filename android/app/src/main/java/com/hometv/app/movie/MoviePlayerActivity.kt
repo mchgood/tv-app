@@ -1,5 +1,6 @@
 package com.hometv.app.movie
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -19,10 +20,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.annotation.OptIn
+import androidx.appcompat.content.res.AppCompatResources
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.hometv.app.HomeTvApplication
@@ -50,6 +54,7 @@ import kotlinx.serialization.json.Json
  *   末集友好收尾、遥控器暂停/继续/上下集/选集浮层/返回选集/退出到直播，
  *   并向外部暴露播放状态与进度回调接口，供后续 #22（观看历史续播）与 #23（点播换源）挂载。
  */
+@OptIn(UnstableApi::class)
 class MoviePlayerActivity : ComponentActivity() {
 
     private lateinit var surface: PlayerView
@@ -291,6 +296,7 @@ class MoviePlayerActivity : ComponentActivity() {
         super.onStop()
     }
 
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (options.isVisible()) return options.dispatchKeyEvent(event)
         if ((event.keyCode == KeyEvent.KEYCODE_SETTINGS || (!isSeriesMode && event.keyCode == KeyEvent.KEYCODE_MENU)) && !elderMode()) {
@@ -407,6 +413,7 @@ class MoviePlayerActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    @SuppressLint("RestrictedApi")
     private fun handleMovieKeyEvent(event: KeyEvent): Boolean {
         val keyCode = event.keyCode
         if (event.action == KeyEvent.ACTION_DOWN) {
@@ -910,7 +917,7 @@ class MoviePlayerActivity : ComponentActivity() {
         val ctrlBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progress = 0
-            progressDrawable = getDrawable(R.drawable.bg_info_bar_progress)
+            progressDrawable = AppCompatResources.getDrawable(this@MoviePlayerActivity, R.drawable.bg_info_bar_progress)
             isFocusable = false
         }
         val ctrlTime = TextView(this).apply {
@@ -1208,7 +1215,7 @@ class MoviePlayerActivity : ComponentActivity() {
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progress = 0
-            progressDrawable = getDrawable(R.drawable.bg_info_bar_progress)
+            progressDrawable = AppCompatResources.getDrawable(this@MoviePlayerActivity, R.drawable.bg_info_bar_progress)
             isFocusable = false
         }
         val hintTv = TextView(this).apply {
