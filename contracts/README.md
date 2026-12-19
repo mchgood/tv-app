@@ -82,3 +82,15 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 - **苹果 CMS（`type: "cms"`）**：类型优先读取 `vod_class`（按常见分隔符拆分为多标签），缺失时回退 `type_name`；地区读取 `vod_area`；年份读取 `vod_year`（提取 1900–2100 有效四位年份）；更新时间优先读取 `vod_time`，缺失时回退 `vod_time_add`（兼容标准日期时间与秒/毫秒 Unix 时间戳）；热度优先读取 `vod_hits`（及周/月/日点击），缺失时回退 `vod_score`/`vod_douban_score`。
 - **自定义 JSON（`type: "json"`）**：电影读取 `movies`，电视剧读取 `series`（或 `items`）。类型兼容 `categories`/`genres`/`category`/`genre`/`type`（数组或分隔字符串）；地区兼容 `area`/`region`；年份读取 `year`；更新时间兼容 `updatedAt`/`updated_at`/`updateTime`/`time`；热度兼容 `popularity`/`hits`/`hot`/`score`/`rating`。
 - 筛选选项由当前已加载片库动态汇总去重后排序（年份新到旧，类型与地区确定性排序）；排序支持**最近更新**与**热度**两种稳定模式，筛选无匹配时保留筛选栏焦点并可一键重置。
+
+## 播放源健康检测（#13）
+
+以下接口位于 `/v1/admin/health`，均要求维护者登录。所有检测结果明确标注 `probeSource: "server"`，仅代表服务端所在网络的探测结果，最终以电视端实际播放为准。
+
+- `GET /v1/admin/health`：返回全局探测说明、降级阈值、定时开关与间隔、汇总统计 `summary`（含 `totalChannels`、`totalLines`、`okLines`、`failedLines`、`unknownLines`、`degradedLines`、`familyOnlyLines`、`lastCheckedAt`）、各频道线路健康状态 `channels` 与最近历史记录 `history`。
+- `POST /v1/admin/health/check`：手动触发一次探测。可选传入 `{"channelId":"..."}` 定向检测单频道，留空则检测全部草稿线路。若已有检测正在运行返回 409。单条线路超时或异常互相隔离，错误摘要经过脱敏处理（不保留 URL、主机 IP 与凭据参数）。探测期间不持有数据库写锁，不阻塞草稿编辑与配置发布。
+- `PUT /v1/admin/health/lines/{lineId}`：传入 `{"familyOnly": true|false}` 切换单条线路的家庭专属保护标记，返回最新健康快照；找不到线路返回 404。
+
+频道草稿另支持可选字段 `familyOnly`（布尔，默认 false）、`skipGlobalDisable`（布尔，默认 false）与 `familyOnlyUrls`（属于该频道的线路地址数组），并可通过环境变量 `HEALTH_FAMILY_ONLY_ORIGINS`（逗号分隔）按来源声明家庭专属线路。定时后台检测通过 `HEALTH_CHECK_ENABLED`（默认关闭）与 `HEALTH_CHECK_INTERVAL`（默认 3600 秒）配置，降级阈值通过 `HEALTH_DEGRADE_THRESHOLD`（默认 2）配置。
+
+普通公网线路连续失败达到阈值后自动标记为 `degraded=true`，发布公开配置时将其 `priority` 排在健康线路之后（保留稳定线路编号，不从配置删除）；重新探测成功后自动清除降级标记，再次发布即恢复原有优先级。家庭专属线路即使服务器连续探测不可达，也不会被降级、停用或移出配置，后台标示“服务端不可达（以电视端为准）”。电视端 `GET /config.json` 协议结构不变。
