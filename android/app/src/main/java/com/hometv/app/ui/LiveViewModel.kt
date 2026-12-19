@@ -8,6 +8,7 @@ import com.hometv.app.channel.DigitInputBuffer
 import com.hometv.app.config.ConfigRepository
 import com.hometv.app.config.ConfigSource
 import com.hometv.app.config.ConfigState
+import com.hometv.app.config.RefreshResult
 import com.hometv.app.config.RefreshTrigger
 import com.hometv.app.favorites.ChannelFavoritesStore
 import com.hometv.app.favorites.InMemoryChannelFavoritesStore
@@ -281,6 +282,46 @@ class LiveViewModel(
         digitInputBuffer.clear()
         channelInfoBarTimer.hide()
         _activeNonErrorOverlay.value = OverlayLayer.FAVORITES
+    }
+
+    /**
+     * 打开高级播放菜单（默认收起，打开不中断当前直播）。
+     */
+    fun openPlayerOptions() {
+        if (_uiState.value.elderMode) return
+        if (_uiState.value.errorOverlay != null) return
+        digitInputBuffer.clear()
+        channelInfoBarTimer.hide()
+        _activeNonErrorOverlay.value = OverlayLayer.PLAYER_OPTIONS
+    }
+
+    /**
+     * 手动切换当前直播频道至指定播放线路。
+     */
+    fun selectPlaybackLine(lineId: String): Boolean {
+        if (replay != null) return false
+        return playbackCoordinator.selectLine(lineId)
+    }
+
+    /**
+     * 手动刷新远端配置：刷新中及失败均不中断当前稳定直播，并通过轻提示反馈结果。
+     */
+    fun refreshConfigManually(onComplete: ((RefreshResult) -> Unit)? = null) {
+        scope.launch {
+            val result = runCatching {
+                configRepository.refreshNow(RefreshTrigger.MANUAL)
+            }.getOrElse {
+                RefreshResult.Failed("MANUAL_REFRESH_ERROR")
+            }
+            val message = when (result) {
+                is RefreshResult.Updated -> "配置已更新（版本 ${result.revision}）"
+                RefreshResult.NotModified -> "当前已是最新配置"
+                is RefreshResult.Rejected -> "远端配置格式异常，继续使用当前配置"
+                is RefreshResult.Failed -> "刷新配置失败，继续播放当前内容"
+            }
+            showToast(message, autoDismissMs = DEFAULT_AUTO_DISMISS_TOAST_MS)
+            onComplete?.invoke(result)
+        }
     }
 
     /**

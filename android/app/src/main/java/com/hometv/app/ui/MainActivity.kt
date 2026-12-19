@@ -42,7 +42,7 @@ import com.hometv.app.ui.overlay.ChannelListOverlayController
 import com.hometv.app.ui.overlay.ErrorOverlayController
 import com.hometv.app.ui.overlay.FavoritesOverlayController
 import com.hometv.app.ui.overlay.MainMenuOverlayController
-import com.hometv.app.ui.overlay.SettingsOverlayController
+import com.hometv.app.ui.overlay.*
 import com.hometv.app.update.UpdateController
 import com.hometv.app.update.UpdateService
 import kotlinx.coroutines.launch
@@ -84,6 +84,30 @@ class MainActivity : AppCompatActivity() {
     private var consumeCenterUpFromOverlay: Boolean = false
     private var latestAutoStartEnabled: Boolean = DataStoreAutoStartPreferences.DEFAULT_AUTO_START_ENABLED
     private var latestDiagnosticsEnabled: Boolean = DataStoreDiagnosticsConsentStore.DEFAULT_CONSENT_ENABLED
+
+    private lateinit var options: PlayerOptionsMenuController
+    private var refreshingOptions = false
+
+    private fun renderOptions() {
+        val state = viewModel.uiState.value
+        if (state.activeOverlay != OverlayLayer.PLAYER_OPTIONS || state.elderMode) {
+            options.render(PlayerOptionsMenuState())
+            if (state.activeOverlay == OverlayLayer.PLAYER_OPTIONS) viewModel.closeOverlay()
+            return
+        }
+        val snapshot = livePlayer.getOptionsSnapshot()
+        options.render(PlayerOptionsMenuState(
+            visible = true,
+            lines = state.currentChannel?.lines.orEmpty().mapIndexed { index, line -> LineChoice(line.id, "线路${index + 1}") },
+            activeLineId = state.currentLineId,
+            decoderMode = snapshot.decoderMode,
+            aspectRatioMode = snapshot.aspectRatioMode,
+            audioTracks = snapshot.audioTracks,
+            subtitleTracks = snapshot.subtitleTracks,
+            metrics = snapshot.metrics,
+            isRefreshingConfig = refreshingOptions,
+        ))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -163,6 +187,32 @@ class MainActivity : AppCompatActivity() {
             onClose = { viewModel.setOverlay(OverlayLayer.NONE) },
             onToggleDiagnostics = { toggleDiagnosticsConsent() },
         )
+
+        options = PlayerOptionsMenuController(
+            container = binding.secondaryPanelContainer,
+            onSelectLine = { viewModel.selectPlaybackLine(it) },
+            onSelectDecoderMode = { livePlayer.setDecoderMode(it); renderOptions() },
+            onSelectAspectRatioMode = { livePlayer.setAspectRatioMode(it); renderOptions() },
+            onSelectAudioTrack = { livePlayer.selectAudioTrack(it); renderOptions() },
+            onSelectSubtitleTrack = { livePlayer.selectSubtitleTrack(it); renderOptions() },
+            onResetDefaults = { livePlayer.resetOptionsToDefault(); renderOptions() },
+            onRefreshConfig = {
+                refreshingOptions = true
+                renderOptions()
+                viewModel.refreshConfigManually { refreshingOptions = false; renderOptions() }
+            },
+            onFeedback = { viewModel.showToast(it) },
+            onDismiss = { viewModel.closeOverlay() },
+        )
+        findViewById<android.view.View>(com.hometv.app.R.id.settingsPlayerOptions).setOnClickListener { viewModel.openPlayerOptions() }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    kotlinx.coroutines.delay(1000)
+                    if (options.isVisible()) renderOptions()
+                }
+            }
+        }
 
         mainMenuOverlayController = MainMenuOverlayController(
             container = binding.mainMenuContainer,
@@ -278,6 +328,11 @@ class MainActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val state = viewModel.uiState.value
         val keyCode = event.keyCode
+        if (options.isVisible()) return options.dispatchKeyEvent(event)
+        if (keyCode == KeyEvent.KEYCODE_INFO && !state.elderMode && state.activeOverlay == OverlayLayer.NONE) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) viewModel.openPlayerOptions()
+            return true
+        }
 
         if (guidePanel.dispatch(event)) return true
 
@@ -540,6 +595,7 @@ class MainActivity : AppCompatActivity() {
                             }
                             lastRules = state.config?.family
                         }
+                        renderOptions()
                         errorOverlayController.render(state)
                         channelInfoBarController.render(state)
                         mainMenuOverlayController.render(state)

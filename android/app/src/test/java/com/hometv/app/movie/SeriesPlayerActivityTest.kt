@@ -207,6 +207,7 @@ class SeriesPlayerActivityTest {
         assertFalse(activity.isFinishing)
         assertEquals(null, findVisibleViewWithText(activity, "选集（返回键关闭）"))
 
+        fakePlayer.emitState(Player.STATE_READY, playing = true)
         // 等待自动隐藏控制栏后，无浮层按确定键可直接暂停
         loop.idleFor(Duration.ofSeconds(6))
         activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))

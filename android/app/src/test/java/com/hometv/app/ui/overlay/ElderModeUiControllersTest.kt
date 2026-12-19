@@ -312,7 +312,7 @@ class ElderModeUiControllersTest {
         assertEquals(R.id.settingsUpdate, autoStartItem.nextFocusDownId)
         assertEquals(View.VISIBLE, diagnostics.visibility)
         assertEquals(R.id.settingsDiagnosticsItem, updateButton.nextFocusDownId)
-        assertEquals(R.id.settingsDiagnosticsItem, backButton.nextFocusUpId)
+        assertEquals(R.id.settingsPlayerOptions, backButton.nextFocusUpId)
 
         // 长辈模式：隐藏检查更新，放大字号，焦点链直连开机自启与返回直播
         controller.render(visible = true, autoStartEnabled = true, elderMode = true)
@@ -329,7 +329,7 @@ class ElderModeUiControllersTest {
         assertEquals(R.id.settingsUpdate, autoStartItem.nextFocusDownId)
         assertEquals(View.VISIBLE, diagnostics.visibility)
         assertEquals(R.id.settingsDiagnosticsItem, updateButton.nextFocusDownId)
-        assertEquals(R.id.settingsDiagnosticsItem, backButton.nextFocusUpId)
+        assertEquals(R.id.settingsPlayerOptions, backButton.nextFocusUpId)
         assertEquals(baseLabelSize, autoStartLabel.textSize, 0.5f)
     }
 

@@ -78,4 +78,43 @@ interface LivePlayer {
     fun stop()
 
     fun release()
+
+    // --- 票据 25：高级播放配置与实时技术信息（均提供默认实现以保持向后兼容） ---
+
+    fun getDecoderMode(): DecoderMode = DecoderMode.AUTO
+
+    fun setDecoderMode(mode: DecoderMode) = Unit
+
+    fun getAspectRatioMode(): AspectRatioMode = AspectRatioMode.ORIGINAL
+
+    fun setAspectRatioMode(mode: AspectRatioMode) = Unit
+
+    fun getPlaybackSpeed(): Float = PlaybackSpeed.DEFAULT
+
+    fun setPlaybackSpeed(speed: Float) = Unit
+
+    fun getAudioTracks(): List<TrackOption> = emptyList()
+
+    fun selectAudioTrack(optionId: String): Boolean = false
+
+    fun getSubtitleTracks(): List<TrackOption> = emptyList()
+
+    fun selectSubtitleTrack(optionId: String): Boolean = false
+
+    fun getPlaybackMetrics(): PlaybackMetrics = PlaybackMetrics()
+
+    fun resetOptionsToDefault() {
+        setDecoderMode(DecoderMode.AUTO)
+        setAspectRatioMode(AspectRatioMode.ORIGINAL)
+        setPlaybackSpeed(PlaybackSpeed.DEFAULT)
+    }
+
+    fun getOptionsSnapshot(): PlayerOptionsSnapshot = PlayerOptionsSnapshot(
+        decoderMode = getDecoderMode(),
+        aspectRatioMode = getAspectRatioMode(),
+        playbackSpeed = getPlaybackSpeed(),
+        audioTracks = getAudioTracks(),
+        subtitleTracks = getSubtitleTracks(),
+        metrics = getPlaybackMetrics(),
+    )
 }

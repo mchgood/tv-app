@@ -62,6 +62,12 @@ interface LivePlaybackCoordinator {
 
     fun retryCurrentChannel()
 
+    /**
+     * 手动切换当前频道至指定播放线路，保留其余线路作为后续容错备选；
+     * 若当前无活动频道或目标线路不存在则返回 false。
+     */
+    fun selectLine(lineId: String): Boolean = false
+
     fun updatePolicy(policy: PlaybackPolicy)
 
     fun updateChannelDefinition(channel: Channel)
@@ -160,6 +166,28 @@ class DefaultLivePlaybackCoordinator(
     override fun retryCurrentChannel() {
         val channel = currentChannel ?: return
         playChannel(channel, currentPolicy)
+    }
+
+    override fun selectLine(lineId: String): Boolean {
+        val channel = currentChannel ?: return false
+        val targetLine = channel.lines.firstOrNull { it.id == lineId } ?: return false
+        val currentState = _playbackState.value
+        if (!pausedByLifecycle &&
+            currentState is LivePlaybackState.Playing &&
+            currentState.channel.id == channel.id &&
+            currentState.lineId == targetLine.id
+        ) {
+            return true
+        }
+        pausedByLifecycle = false
+        val token = beginNewSession()
+        val remaining = channel.lines
+            .filterNot { it.id == targetLine.id }
+            .sortedBy { it.priority }
+        candidateLines = listOf(targetLine) + remaining
+        currentLineIndex = 0
+        startLineAt(index = 0, isSwitch = true, token = token)
+        return true
     }
 
     override fun updatePolicy(policy: PlaybackPolicy) {

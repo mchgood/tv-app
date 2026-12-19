@@ -119,7 +119,7 @@
             android:focusableInTouchMode="true"
             android:gravity="center_vertical"
             android:minHeight="60dp"
-            android:nextFocusDown="@+id/settingsBackButton"
+            android:nextFocusDown="@+id/settingsPlayerOptions"
             android:nextFocusUp="@id/settingsUpdate"
             android:orientation="horizontal"
             android:paddingLeft="22dp"
@@ -162,12 +162,19 @@
 
         <!-- 返回直播操作按钮 -->
         <Button
+            android:id="@+id/settingsPlayerOptions"
+            style="@style/HomeTvActionButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:text="@string/settings_action_player_options" />
+        <Button
             android:id="@+id/settingsBackButton"
             style="@style/HomeTvActionButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="28dp"
-            android:nextFocusUp="@id/settingsDiagnosticsItem"
+            android:nextFocusUp="@id/settingsPlayerOptions"
             android:text="@string/settings_action_back_to_live" />
     </LinearLayout>
 </LinearLayout>

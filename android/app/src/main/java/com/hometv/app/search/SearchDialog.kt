@@ -41,7 +41,7 @@ import androidx.lifecycle.lifecycleScope
 import coil.load
 import com.hometv.app.R
 import com.hometv.app.model.CatalogSource
-import com.hometv.app.movie.MoviePlayerActivity
+import com.hometv.app.movie.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -61,9 +61,7 @@ class SearchDialog(
     blockedCategories: List<String> = emptyList(),
     debounceMs: Long = SearchOverlayController.DEFAULT_DEBOUNCE_MS,
     private val onDialogDismissed: (() -> Unit)? = null,
-    private val onPlayUrl: (String) -> Unit = { url ->
-        host.startActivity(Intent(host, MoviePlayerActivity::class.java).putExtra("url", url))
-    },
+    private val onPlayUrl: ((String) -> Unit)? = null,
 ) : Dialog(host, android.R.style.Theme_Material_NoActionBar_Fullscreen) {
 
     val controller = SearchOverlayController(
@@ -556,6 +554,40 @@ class SearchDialog(
         }
     }
 
+    private fun playSelection(item: MergedVodResult, line: VodSourceLine, episode: VodEpisode? = null) {
+        val url = episode?.url ?: line.url
+        onPlayUrl?.let { it(url); return }
+        val lines = listOf(line) + item.lines.filterNot { it == line }
+        val season = item.season?.takeIf { it > 0 }
+        val number = (episode ?: line.episodes.firstOrNull { it.url == url })?.number
+        val intent = when {
+            item.type == VodType.MOVIE && episode == null -> {
+                val identity = VodContentIdentity(item.title, item.year, VodMediaKind.MOVIE)
+                val candidates = lines.distinctBy { it.url }.mapIndexed { index, src ->
+                    VodCandidateLine("m$index", src.sourceId, src.sourceName, src.lineLabel, src.url, identity)
+                }
+                MoviePlayerActivity.createMovieIntent(host, Movie(item.title, item.poster, item.actors,
+                    item.summary, url, year = item.year, lines = candidates))
+            }
+            item.type == VodType.SERIES && season != null && number != null && number > 0 -> {
+                val episodes = line.episodes.mapNotNull { it.number }.filter { it > 0 }.distinct().sorted().mapNotNull { n ->
+                    val options = lines.mapIndexedNotNull { index, src ->
+                        val ep = if (index == 0 && n == number) episode ?: src.episodes.first { it.url == url }
+                            else src.episodes.singleOrNull { it.number == n } ?: return@mapIndexedNotNull null
+                        EpisodeLine("s$index", src.sourceId, "${src.sourceName} · ${src.lineLabel}", ep.url)
+                    }.distinctBy { it.url }
+                    if (options.isEmpty()) null else SeriesEpisode(season, n, lines = options)
+                }
+                val series = Series(item.identityKey ?: "${line.sourceId}:${item.title}:${item.year}:$season",
+                    item.title, item.year, item.poster, item.actors, item.summary,
+                    listOf(SeriesSeason(season, episodes = episodes)), line.sourceId)
+                MoviePlayerActivity.createSeriesIntent(host, series, season, number)
+            }
+            else -> Intent(host, MoviePlayerActivity::class.java).putExtra("url", url)
+        }
+        host.startActivity(intent)
+    }
+
     private fun renderDetailView(item: MergedVodResult, selectedLineIndex: Int) {
         detailContainer.removeAllViews()
         val safeLineIdx = selectedLineIndex.coerceIn(0, (item.lines.size - 1).coerceAtLeast(0))
@@ -600,7 +632,7 @@ class SearchDialog(
 
         val playBtn = focusButton("立即播放", minW = 140, textSp = 17f).apply {
             setOnClickListener {
-                activeLine?.let { onPlayUrl(it.url) }
+                activeLine?.let { playSelection(item, it) }
             }
         }
         infoColumn.addView(
@@ -623,7 +655,7 @@ class SearchDialog(
                 setOnClickListener {
                     if (line.episodes.size <= 1) {
                         controller.selectLine(idx)
-                        onPlayUrl(line.url)
+                        playSelection(item, line)
                     } else {
                         controller.selectLine(idx)
                     }
@@ -656,7 +688,7 @@ class SearchDialog(
             }
             activeLine.episodes.forEachIndexed { idx, ep ->
                 val epBtn = focusButton(ep.title, textSp = 14f).apply {
-                    setOnClickListener { onPlayUrl(ep.url) }
+                    setOnClickListener { playSelection(item, activeLine, ep) }
                 }
                 val lp = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,

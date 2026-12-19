@@ -59,4 +59,24 @@
     <string name="settings_diagnostics_hint">默认关闭。仅在明确开启后，于播放异常时上报匿名设备编号、型号、系统及应用版本、配置版本与刷新时间、线路编号、失败原因、解码异常、首帧耗时与卡顿次数；绝不上报观看历史、搜索记录、播放地址或访问凭据。</string>
     <string name="settings_action_back_to_live">返回直播</string>
     <string name="check_update">检查应用更新</string>
+    <string name="settings_action_player_options">高级播放菜单</string>
+
+    <!-- 高级播放菜单（票据 25） -->
+    <string name="player_options_title">播放设置</string>
+    <string name="player_options_footer_hint">上下选择 · 确定或左右切换 · 返回关闭</string>
+    <string name="player_options_line">播放线路</string>
+    <string name="player_options_decoder">解码方式</string>
+    <string name="player_options_aspect_ratio">画面比例</string>
+    <string name="player_options_speed">点播倍速</string>
+    <string name="player_options_audio">音轨</string>
+    <string name="player_options_subtitle">字幕</string>
+    <string name="player_options_refresh_config">手动刷新配置</string>
+    <string name="player_options_refresh_action">立即刷新</string>
+    <string name="player_options_refreshing">正在刷新…</string>
+    <string name="player_options_reset">恢复默认</string>
+    <string name="player_options_reset_action">重置参数</string>
+    <string name="player_options_metrics_title">播放信息</string>
+    <string name="player_options_metric_resolution">分辨率</string>
+    <string name="player_options_metric_fps">帧率</string>
+    <string name="player_options_metric_bitrate">实时网速</string>
 </resources>
