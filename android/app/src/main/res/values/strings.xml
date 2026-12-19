@@ -34,4 +34,10 @@
     <string name="channel_list_empty_channels">暂无频道</string>
     <string name="channel_playing_desc">当前正在播放</string>
     <string name="channel_favorite_star">★</string>
+
+    <!-- 我的收藏面板 -->
+    <string name="favorites_panel_title">我的收藏</string>
+    <string name="favorites_empty_message">暂无收藏频道，长按确定键可收藏</string>
+    <string name="favorites_action_browse_all">查看全部频道</string>
+    <string name="favorites_footer_hint">确定 选台 · 长按确定 取消收藏 · 返回 关闭</string>
 </resources>

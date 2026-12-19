@@ -26,6 +26,7 @@
     <dimen name="side_panel_width">250dp</dimen>
     <dimen name="side_panel_padding">28dp</dimen>
     <dimen name="channel_list_width">490dp</dimen>
+    <dimen name="favorites_panel_width">380dp</dimen>
     <dimen name="channel_category_width">142dp</dimen>
     <dimen name="side_item_min_height">46dp</dimen>
     <dimen name="side_item_gap">8dp</dimen>

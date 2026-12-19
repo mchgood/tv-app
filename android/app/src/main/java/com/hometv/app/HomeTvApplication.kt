@@ -12,6 +12,9 @@ import com.hometv.app.config.DefaultConfigEndpointProvider
 import com.hometv.app.config.FileConfigCacheStore
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.RemoteConfigValidator
+import com.hometv.app.favorites.ChannelFavoritesStore
+import com.hometv.app.favorites.DataStoreChannelFavoritesStore
+import com.hometv.app.favorites.InMemoryChannelFavoritesStore
 import com.hometv.app.player.DefaultMediaSourceFactoryProvider
 import com.hometv.app.player.ExoLivePlayer
 import com.hometv.app.player.LivePlayer
@@ -33,6 +36,7 @@ class AppContainer(
     val livePlayerFactory: () -> LivePlayer,
     val mediaSourceFactoryProvider: MediaSourceFactoryProvider? = null,
     val channelMemoryStore: ChannelMemoryStore = InMemoryChannelMemoryStore(),
+    val channelFavoritesStore: ChannelFavoritesStore = InMemoryChannelFavoritesStore(),
     val configCacheStore: ConfigCacheStore? = null,
 )
 
@@ -65,6 +69,7 @@ class HomeTvApplication : Application() {
         )
         val mediaSourceFactoryProvider = DefaultMediaSourceFactoryProvider(this, okHttp)
         val channelMemoryStore = DataStoreChannelMemoryStore(this)
+        val channelFavoritesStore = DataStoreChannelFavoritesStore(this)
         AppContainer(
             okHttpClient = okHttp,
             configEndpointProvider = endpointProvider,
@@ -72,6 +77,7 @@ class HomeTvApplication : Application() {
             livePlayerFactory = { ExoLivePlayer(this, mediaSourceFactoryProvider) },
             mediaSourceFactoryProvider = mediaSourceFactoryProvider,
             channelMemoryStore = channelMemoryStore,
+            channelFavoritesStore = channelFavoritesStore,
             configCacheStore = cacheStore,
         )
     }
