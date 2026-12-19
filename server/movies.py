@@ -4,12 +4,22 @@ import httpx
 from typing import Literal
 
 from fastapi import HTTPException
-from pydantic import Field, model_validator
+from pydantic import Field, model_validator, field_validator
 
 from catalog import Channel, Input
 
 
-class MovieSource(Channel):
+class MovieSource(Input):
+    id: str = Field(pattern=r"^[a-f0-9]{32}$")
+    name: str = Field(min_length=1, max_length=64)
+    public: Literal[True]
+    url: str
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value):
+        return Channel.public_url(value)
+
     kind: Literal["cms", "json"]
     enabled: bool
 
@@ -33,8 +43,23 @@ def read_sources(db):
     return MovieDraft.model_validate_json(row[0]).catalogs if row else []
 
 
-def published_sources(db):
+def published_sources(db, revision, restore):
     rows = read_sources(db)
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS movie_releases (revision INTEGER PRIMARY KEY, body TEXT NOT NULL)"
+    )
+    if restore is not None:
+        snapshot = db.execute(
+            "SELECT body FROM movie_releases WHERE revision=?", (restore,)
+        ).fetchone()
+        # 片库功能上线前的版本没有片库。
+        db.execute("DELETE FROM movies")
+        if snapshot:
+            db.execute("INSERT INTO movies VALUES (1,?)", (snapshot[0],))
+        rows = read_sources(db)
+    db.execute(
+        "INSERT INTO movie_releases SELECT ?, body FROM movies WHERE id=1", (revision,)
+    )
     for source in rows:
         if source.enabled:
             check_origin(source)

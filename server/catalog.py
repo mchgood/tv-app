@@ -1,4 +1,5 @@
 import json
+import hashlib
 import os
 import re
 import sqlite3
@@ -20,6 +21,18 @@ class Channel(Input):
     name: str = Field(min_length=1, max_length=64)
     url: str
     public: Literal[True]
+    group: str = Field(default="直播", min_length=1, max_length=64)
+    number: int | None = Field(default=None, ge=1, le=9999)
+    logo: str | None = None
+    backups: list[str] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def validate_assets(self):
+        for url in self.backups + ([self.logo] if self.logo else []):
+            self.public_url(url)
+        if len(set([self.url, *self.backups])) != len(self.backups) + 1:
+            raise ValueError("线路不能重复")
+        return self
 
     @field_validator("url")
     @classmethod
@@ -32,13 +45,23 @@ class Channel(Input):
         return value
 
 
+class Playback(Input):
+    firstFrameMs: int = Field(ge=1000, le=60000)
+    stallMs: int = Field(ge=1000, le=60000)
+    retryMs: int = Field(ge=3000, le=300000)
+
+
 class Draft(Input):
+    playback: Playback | None = None
     version: int = Field(ge=0)
     defaultChannelId: str | None
     channels: list[Channel]
 
     @model_validator(mode="after")
     def valid(self):
+        numbers = [c.number for c in self.channels if c.number is not None]
+        if len(set(numbers)) != len(numbers) or len(self.channels) > 9999:
+            raise ValueError("频道号无效或重复")
         ids = {c.id for c in self.channels}
         if len(ids) != len(self.channels) or (
             self.defaultChannelId not in ids
@@ -61,6 +84,9 @@ class Catalog:
         self.file.parent.mkdir(exist_ok=True)
         self.db = path / "channels.db"
         with self.transaction() as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS releases (revision INTEGER PRIMARY KEY, draft TEXT, config TEXT)"
+            )
             db.execute(
                 "CREATE TABLE IF NOT EXISTS draft (id INTEGER PRIMARY KEY, body TEXT NOT NULL)"
             )
@@ -85,18 +111,44 @@ class Catalog:
         )
 
     def state(self, draft):
-        return dict(draft.model_dump(), revision=self.revision())
+        return dict(draft.model_dump(exclude_defaults=True), revision=self.revision())
 
     def check_origins(self, draft, previous=None):
         approved = os.environ["PUBLIC_ORIGINS"].split(",")
-        unchanged = {c.id: c.url for c in previous.channels} if previous else {}
         for channel in draft.channels:
-            if unchanged.get(channel.id) == channel.url:
-                continue
-            if "/".join(channel.url.split("/", 3)[:3]) not in approved:
-                raise HTTPException(
-                    422, "播放来源未获准公开，请检查频道 " + channel.name
+            for url in [channel.url, *channel.backups, channel.logo]:
+                if url and "/".join(url.split("/", 3)[:3]) not in approved:
+                    raise HTTPException(
+                        422, "播放来源未获准公开，请检查频道 " + channel.name
+                    )
+
+    def arranged(self, draft):
+        reserved = {c.number for c in draft.channels}
+        free = (i for i in range(1, 10000) if i not in reserved)
+        for c in draft.channels:
+            lines = [dict(id=c.id + "-1", url=c.url, priority=1)]
+            for pos, url in enumerate(c.backups, 2):
+                key = hashlib.sha256(url.encode()).hexdigest()[:16]
+                lines.append(dict(id=c.id + "-" + key, url=url, priority=pos))
+            item = dict(
+                id=c.id,
+                name=c.name,
+                number=c.number or next(free),
+                group=c.group,
+                lines=lines,
+            )
+            if c.logo:
+                item["logo"] = c.logo
+            yield item
+
+    def history(self):
+        with self.transaction() as db:
+            return [
+                dict(revision=r, count=len(json.loads(body)["channels"]))
+                for r, body in db.execute(
+                    "SELECT revision,config FROM releases ORDER BY revision DESC"
                 )
+            ]
 
     def save(self, draft):
         with self.transaction() as db:
@@ -114,12 +166,24 @@ class Catalog:
         except FileNotFoundError:
             return 0
 
-    def publish(self, request):
+    def publish(self, request, restore=None):
         from movies import published_sources
         with self.transaction() as db:
             draft = self.read(db)
             if request.version != draft.version or request.revision != self.revision():
                 raise HTTPException(409, "草稿或发布版本已变化，请刷新后重试")
+            if restore is not None:
+                row = db.execute(
+                    "SELECT draft,config FROM releases WHERE revision=?", (restore,)
+                ).fetchone()
+                if not row:
+                    raise HTTPException(404, "找不到历史版本")
+                version = draft.version
+                draft = Draft.model_validate_json(row[0])
+                draft.version = version + 1
+                db.execute(
+                    "UPDATE draft SET body=? WHERE id=1", (draft.model_dump_json(),)
+                )
             if not draft.channels:
                 raise HTTPException(422, "请先添加频道")
             self.check_origins(draft)
@@ -127,20 +191,21 @@ class Catalog:
                 schemaVersion=1,
                 revision=request.revision + 1,
                 defaultChannelId=draft.defaultChannelId,
-                channels=[
-                    dict(
-                        id=c.id,
-                        name=c.name,
-                        number=i,
-                        group="直播",
-                        lines=[dict(id=c.id + "-1", url=c.url, priority=1)],
-                    )
-                    for i, c in enumerate(draft.channels, 1)
-                ],
+                channels=list(self.arranged(draft)),
             )
-            sources = published_sources(db)
+            sources = published_sources(db, config["revision"], restore)
             if sources:
                 config["catalogs"] = sources
+            if draft.playback:
+                config["playback"] = draft.playback.model_dump()
+            db.execute(
+                "INSERT INTO releases VALUES (?,?,?)",
+                (
+                    config["revision"],
+                    draft.model_dump_json(),
+                    json.dumps(config, ensure_ascii=False),
+                ),
+            )
             # 同卷原子替换，静态文件本身是发布版本的唯一依据。
             temporary = None
             try:

@@ -4,6 +4,7 @@ import { ref } from "vue";
 import {
   ElButton,
   ElInput,
+  ElInputNumber,
   ElDialog,
   ElCheckbox,
   ElMessage,
@@ -31,6 +32,47 @@ const blank = (): Channel => ({
   public: false,
 });
 const form = ref(blank());
+const backups = ref("");
+const history = ref<{ revision: number; count: number }[]>([]);
+const showVersions = ref(false);
+const policy = ref({ firstFrameMs: 5000, stallMs: 8000, retryMs: 30000 });
+function versions() {
+  run(async () => {
+    history.value = await request("releases");
+    showVersions.value = true;
+  });
+}
+function restore(id: number) {
+  run(async () => {
+    await ElMessageBox.confirm(
+      "将覆盖当前频道及片库草稿并重新发布为新版本。",
+      "恢复版本 v" + id,
+      { confirmButtonText: "恢复并发布", cancelButtonText: "取消" },
+    );
+    const { version, revision } = state.value!;
+    state.value = await request("releases/" + id + "/rollback", "POST", {
+      version,
+      revision,
+    });
+    syncPolicy();
+    showVersions.value = false;
+    ElMessage.success("已恢复并发布");
+  });
+}
+function syncPolicy() {
+  policy.value = {
+    ...(state.value?.playback ?? {
+      firstFrameMs: 5000,
+      stallMs: 8000,
+      retryMs: 30000,
+    }),
+  };
+}
+function move(i: number) {
+  const rows = [...state.value!.channels];
+  rows.splice(i - 1, 0, ...rows.splice(i, 1));
+  run(() => save(rows, state.value!.defaultChannelId));
+}
 async function run(action: () => Promise<void>) {
   if (busy.value) return;
   busy.value = true;
@@ -50,6 +92,7 @@ async function run(action: () => Promise<void>) {
 }
 async function refresh() {
   state.value = await request<Draft>("channels");
+  syncPolicy();
 }
 function signIn() {
   run(async () => {
@@ -59,12 +102,18 @@ function signIn() {
   });
 }
 function edit(c = blank()) {
-  form.value = { ...c, public: false };
+  form.value = { group: "直播", ...c, public: false };
+  backups.value = (c.backups ?? []).join("\n");
   editing.value = true;
 }
-async function save(channels: Channel[], defaultChannelId: string | null) {
+async function save(
+  channels: Channel[],
+  defaultChannelId: string | null,
+  playback = state.value!.playback,
+) {
   state.value = await request<Draft>("channels", "PUT", {
     channels,
+    playback,
     defaultChannelId,
     version: state.value!.version,
   });
@@ -75,7 +124,14 @@ function submit() {
   run(async () => {
     const channels = [...state.value!.channels];
     const index = channels.findIndex((c) => c.id === form.value.id);
-    channels[index < 0 ? channels.length : index] = form.value;
+    channels[index < 0 ? channels.length : index] = {
+      ...form.value,
+      logo: form.value.logo || undefined,
+      backups: backups.value
+        .split("\n")
+        .map((x) => x.trim())
+        .filter(Boolean),
+    };
     await save(channels, state.value!.defaultChannelId ?? form.value.id);
   });
 }
@@ -159,14 +215,68 @@ function publish() {
           >
         </div>
       </header>
+      <details>
+        <summary>播放策略与发布历史</summary>
+        <div class="policy">
+          <label
+            >首帧超时（毫秒）<el-input-number
+              v-model="policy.firstFrameMs"
+              :min="1000"
+              :max="60000"
+          /></label>
+          <label
+            >卡顿超时（毫秒）<el-input-number
+              v-model="policy.stallMs"
+              :min="1000"
+              :max="60000"
+          /></label>
+          <label
+            >重试间隔（毫秒）<el-input-number
+              v-model="policy.retryMs"
+              :min="3000"
+              :max="300000"
+          /></label>
+          <el-button
+            :disabled="busy"
+            @click="
+              run(() => save(state!.channels, state!.defaultChannelId, policy))
+            "
+            >保存策略</el-button
+          >
+          <el-button :disabled="busy" @click="versions">发布历史</el-button>
+        </div>
+      </details>
+      <el-dialog
+        v-model="showVersions"
+        title="发布历史"
+        width="min(500px,94vw)"
+      >
+        <p v-if="!history.length">暂无发布记录</p>
+        <p v-for="h in history" :key="h.revision">
+          v{{ h.revision }} · {{ h.count }} 个频道
+          <el-button
+            v-if="h.revision !== state.revision"
+            :disabled="busy"
+            @click="restore(h.revision)"
+            >恢复此版本</el-button
+          >
+          <span v-else>当前版本</span>
+        </p>
+      </el-dialog>
       <section>
         <p v-if="!state.channels.length">添加首个频道后，它将成为默认频道。</p>
         <article v-for="(c, i) in state.channels" :key="c.id">
           <div>
-            <b>{{ i + 1 }}</b><strong>{{ c.name }}</strong
+            <b>{{ c.number ?? "自动" }}</b><strong>{{ c.name }}</strong
+            ><small
+              >{{ c.group || "直播" }} ·
+              {{ 1 + (c.backups?.length || 0) }} 线</small
             ><mark v-if="c.id === state.defaultChannelId">默认频道</mark>
           </div>
           <div>
+            <el-button v-if="i" :disabled="busy" link @click="move(i)"
+              >上移</el-button
+            >
             <el-button
               v-if="c.id !== state.defaultChannelId"
               :disabled="busy"
@@ -210,6 +320,25 @@ function publish() {
         <el-input
           v-model.trim="form.url"
           placeholder="公开播放地址"
+          @input="form.public = false"
+        />
+        <el-input v-model.trim="form.group" placeholder="分类" />
+        <label
+          >频道号（留空自动）<el-input-number
+            v-model="form.number"
+            :min="1"
+            :max="9999"
+            :precision="0"
+        /></label>
+        <el-input
+          v-model.trim="form.logo"
+          placeholder="公开台标地址（可选）"
+          @input="form.public = false"
+        />
+        <el-input
+          v-model="backups"
+          type="textarea"
+          placeholder="备用线路，每行一条，按优先级从上到下"
           @input="form.public = false"
         />
         <small
@@ -363,5 +492,29 @@ mark {
   .el-checkbox__label {
     white-space: normal;
   }
+}
+</style>
+
+<style scoped>
+details {
+  margin: 16px 0;
+}
+summary {
+  cursor: pointer;
+  color: #2762a9;
+}
+.policy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  padding: 16px 0;
+}
+.policy label {
+  display: grid;
+  gap: 6px;
+}
+article > div {
+  flex-wrap: wrap;
 }
 </style>

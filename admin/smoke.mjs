@@ -22,6 +22,15 @@ try {
     await page
       .getByPlaceholder("公开播放地址")
       .fill("https://tv.example.org/test.m3u8");
+    if (width === 375) {
+      await page.getByPlaceholder("分类").fill("纪录");
+      await page
+        .getByPlaceholder(/备用线路/)
+        .fill("https://tv.example.org/backup.ts");
+      await page
+        .getByPlaceholder(/公开台标/)
+        .fill("https://tv.example.org/logo.png");
+    }
     await page.getByText("确认频道信息和线路可向所有人公开").click();
     await click("保存草稿");
     await page.getByText(title, { exact: true }).waitFor();
@@ -41,6 +50,17 @@ try {
     await click("保存片库");
     await click("停用");
     await click("启用");
+    if (width === 375) {
+      await page.locator("summary").filter({ hasText: "播放策略" }).click();
+      const threshold = page.locator(".policy input").first();
+      await threshold.fill("4500");
+      await threshold.blur();
+      const saved = page.waitForResponse(
+        (r) => r.url().endsWith("/channels") && r.request().method() === "PUT",
+      );
+      await click("保存策略");
+      assert.equal((await saved).status(), 200);
+    }
     await click("发布配置");
     await page
       .getByText("已发布 v" + (width === 375 ? 2 : 1), { exact: true })
@@ -59,6 +79,34 @@ try {
       title,
     );
     if (width === 375) {
+      assert.equal(data.playback.firstFrameMs, 4500);
+      const selected = data.channels.find(
+        (c) => c.id === data.defaultChannelId,
+      );
+      assert.equal(selected.group, "纪录");
+      assert.deepEqual(
+        selected.lines.map((l) => l.priority),
+        [1, 2],
+      );
+      for (const [from, to] of [
+        [1, 3],
+        [2, 4],
+      ]) {
+        await click("发布历史");
+        await page
+          .locator("p")
+          .filter({ hasText: "v" + from + " ·" })
+          .getByRole("button", { name: "恢复此版本" })
+          .click();
+        await click("恢复并发布");
+        await page.getByText("已发布 v" + to, { exact: true }).waitFor();
+        const restored = await page.evaluate(() =>
+          fetch("/config.json").then((r) => r.json()),
+        );
+        assert.equal(restored.channels.length, from);
+        if (to === 4) assert.deepEqual(restored, { ...data, revision: 4 });
+      }
+      data.revision = 4;
       const first = page.locator("article").first();
       await first.getByText("编辑").click();
       await page.getByPlaceholder("频道名称").fill("编辑测试");

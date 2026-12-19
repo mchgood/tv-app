@@ -25,6 +25,10 @@ def test_movie_publish(client, tmp_path):
     ]
     assert client.put(path, json=dict(version=2, catalogs=[])).status_code == 200
     assert client.get(path).json()["catalogs"] == []
+    client.post(
+        releases + "/1/rollback", json=dict(version=3, revision=1)
+    ).raise_for_status()
+    assert client.get(path).json()["catalogs"] == rows
 
 
 def test_probe(client, monkeypatch):

@@ -88,6 +88,15 @@ def create_app():
         return catalog.publish(body)
 
     register_movies(protected, catalog)
+
+    @protected.get("/releases")
+    def history():
+        return catalog.history()
+
+    @protected.post("/releases/{revision}/rollback")
+    def rollback(revision: int, body: Release):
+        return catalog.publish(body, restore=revision)
+
     api.include_router(protected)
     app.include_router(api)
     return app

@@ -16,7 +16,13 @@ class PublishedConfigTest {
             OkHttpRemoteConfigFetcher(OkHttpClient()).fetch("http://127.0.0.1:$port/config.json")
         }
         require(result is FetchResult.Success)
-        assertEquals(2, result.config.revision)
+        assertEquals(4, result.config.revision)
+        assertEquals("电影库375", result.config.catalogs.single().name)
+        assertEquals("cms", result.config.catalogs.single().type)
+        assertEquals(4500L, result.config.playback.firstFrameMs)
+        val channel = requireNotNull(result.config.findDefaultChannel())
+        assertEquals("纪录", channel.group)
+        assertEquals(listOf(1, 2), channel.lines.map { it.priority })
         assertEquals("测试频道375", result.config.findDefaultChannel()?.name)
     }
 }
