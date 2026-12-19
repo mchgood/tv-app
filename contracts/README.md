@@ -38,6 +38,7 @@ update.mode 取 silent、recommended 或 required。应用校验版本、包名�
 沿用维护者鉴权、公开地址限制与频道草稿版本。GET `/v1/admin/catalogs` 读取 `{version,catalogs}`，PUT 同结构整体保存，返回更新后的频道草稿。每项含 32 位小写十六进制 id、name、kind（cms 或 json）、url、public（须为 true）、enabled。最多 16 项，禁止带查询参数、凭据或令牌。POST `/v1/admin/catalogs/check` 接收单项，对获准来源发起无重定向 GET，返回 count，仅表示列表格式与记录数。
 
 发布仅下发启用项 `catalogs:[{id,name,type,endpoint}]`，type 对应 kind。无片库可省略。苹果 CMS 向 endpoint 追加 ac=detail，读取 list 中的 vod_name、vod_pic、vod_actor、vod_content、vod_play_url（单片的「标签$地址」，多线路以 $$$ 分隔，跳过含 # 的多集线路）。自定义 JSON 返回 `{"movies":[{"title":"片名","poster":"/cover.jpg","actors":"演员","summary":"简介","url":"/film.mp4"}]}`。地址以接口为基准解析，仅 HTTP(S)，应使用公开 MP4 或 HLS。电视并行请求首批列表，每接口限 2 MiB、6 秒、最多展示 100 部，不执行远程插件。
+
 ## 频道编排与版本恢复（#11、#14）
 
 草稿频道保留 url 作为首选线路。可选 group、number、logo、backups 分别指定分类、频道号、台标和按优先级排列的备用地址。省略频道号时按列表顺序分配未占用的正整数。所有资源都受公开来源名单约束。草稿顶层可选 playback，首帧及卡顿阈值范围 1000–60000 毫秒，重试间隔 3000–300000 毫秒。

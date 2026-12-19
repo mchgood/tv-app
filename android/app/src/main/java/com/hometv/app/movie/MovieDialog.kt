@@ -8,6 +8,8 @@ import android.view.*
 import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import coil.load
 import com.hometv.app.model.CatalogSource
 import kotlinx.coroutines.*
@@ -90,7 +92,14 @@ class MovieDialog(
                 }
             }
         }
-        setOnDismissListener { job.cancel() }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_DESTROY) dismiss()
+        }
+        host.lifecycle.addObserver(observer)
+        setOnDismissListener {
+            job.cancel()
+            host.lifecycle.removeObserver(observer)
+        }
     }
 
     private fun details(index: Int) {

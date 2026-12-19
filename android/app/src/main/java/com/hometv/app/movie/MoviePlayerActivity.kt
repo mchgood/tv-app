@@ -24,6 +24,7 @@ class MoviePlayerActivity : ComponentActivity() {
         super.onStart()
         player = ExoPlayer.Builder(this).build().apply {
             surface.player = this
+            surface.setCustomErrorMessage(null)
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
                     surface.setCustomErrorMessage("影片暂时无法播放，请按返回键重新选择")
@@ -32,9 +33,14 @@ class MoviePlayerActivity : ComponentActivity() {
                     if (state == Player.STATE_ENDED) finish()
                 }
             })
-            setMediaItem(MediaItem.fromUri(requireNotNull(intent.getStringExtra("url"))), position)
-            prepare()
-            play()
+            try {
+                setMediaItem(MediaItem.fromUri(requireNotNull(intent.getStringExtra("url"))), position)
+                prepare()
+                play()
+            } catch (_: IllegalStateException) {
+                // 未打包的媒体协议可能在创建播放源时同步失败。
+                surface.setCustomErrorMessage("无法播放此格式，请按返回键重新选择")
+            }
         }
     }
 
