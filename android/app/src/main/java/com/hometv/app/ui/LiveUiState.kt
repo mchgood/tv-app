@@ -47,4 +47,5 @@ data class LiveUiState(
     val digitInput: String = "",
     val infoBarVisible: Boolean = false,
     val currentProgramGuide: ProgramGuideInfo? = null,
+    val favoriteChannelIds: Set<String> = emptySet(),
 )

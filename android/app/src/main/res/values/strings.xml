@@ -19,7 +19,7 @@
     <string name="action_reconnect">重新连接</string>
 
     <!-- 通用轻提示与按键文案 -->
-    <string name="toast_press_back_again_to_exit">再按一次返回键退出</string>
+    <string name="toast_press_back_again_to_exit">再按一次返回键退出家视</string>
     <string name="toast_trying_backup_line">正在尝试备用线路…</string>
     <string name="toast_playback_recovered">已恢复播放</string>
     <string name="toast_channel_not_found">没有这个频道</string>
@@ -31,4 +31,23 @@
     <string name="info_bar_next_prefix">接下来</string>
     <string name="info_bar_next_with_time">接下来 %1$s</string>
     <string name="info_bar_remote_hint">↑ ↓ 换台　·　确定 频道列表　·　← 主菜单</string>
+
+    <!-- 主菜单与双栏频道列表 -->
+    <string name="main_menu_footer_hint">→ 或返回 回到直播 · %1$s</string>
+    <string name="channel_list_title">频道列表</string>
+    <string name="channel_list_footer_hint">左右切换列表 · 长按确定收藏</string>
+    <string name="channel_list_empty_favorites">暂无收藏</string>
+    <string name="channel_list_empty_channels">暂无频道</string>
+    <string name="channel_playing_desc">当前正在播放</string>
+    <string name="channel_favorite_star">★</string>
+
+    <!-- 设置面板（票据 09：开机自启与厂商限制提示） -->
+    <string name="settings_title">设置</string>
+    <string name="settings_back_hint">按返回键回到直播</string>
+    <string name="settings_auto_start_title">开机自动启动</string>
+    <string name="settings_state_enabled">已开启</string>
+    <string name="settings_state_disabled">已关闭</string>
+    <string name="settings_auto_start_hint">开机自启受部分电视厂商系统限制，关闭或受限时可从桌面手动打开</string>
+    <string name="settings_auto_start_restricted_toast">当前电视系统限制应用修改自启，仍可从桌面手动打开</string>
+    <string name="settings_action_back_to_live">返回直播</string>
 </resources>

@@ -14,6 +14,7 @@ import com.hometv.app.model.RemoteConfig
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.playback.LivePlaybackState
 import com.hometv.app.ui.overlay.ChannelInfoBarTimer
+import com.hometv.app.ui.overlay.MainMenuItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -25,7 +26,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 直播主界面状态协调 ViewModel：
- * 协调远端配置状态流、频道切换/记忆/数字直达与播放状态流，供后续 03/04/08/09 按扩展点接入。
+ * 协调远端配置状态流、配置热更新不中断稳定播放、频道切换/记忆/数字直达与播放状态流，供后续 03/04/08/09 按扩展点接入。
  */
 class LiveViewModel(
     private val configRepository: ConfigRepository,
@@ -63,6 +64,7 @@ class LiveViewModel(
 
     private var started: Boolean = false
     private var initialPlaybackTriggered: Boolean = false
+    private var lastAppliedConfig: RemoteConfig? = null
     private var pendingSwitchJob: Job? = null
     private var toastDismissJob: Job? = null
 
@@ -99,14 +101,8 @@ class LiveViewModel(
 
         scope.launch {
             configRepository.configState.collect { configState ->
-                if (configState is ConfigState.Ready && !initialPlaybackTriggered) {
-                    val target = resolveInitialChannel(configState.config)
-                    if (target != null) {
-                        initialPlaybackTriggered = true
-                        _selectedChannel.value = target
-                        channelInfoBarTimer.show()
-                        playbackCoordinator.playChannel(target, configState.config.playback)
-                    }
+                if (configState is ConfigState.Ready) {
+                    handleConfigReady(configState.config)
                 }
             }
         }
@@ -206,6 +202,99 @@ class LiveViewModel(
         channelInfoBarTimer.hide()
     }
 
+    /**
+     * 全屏按左键打开左侧主菜单（不中断当前直播）。
+     */
+    fun openMainMenu() {
+        if (_uiState.value.errorOverlay != null) return
+        digitInputBuffer.clear()
+        channelInfoBarTimer.hide()
+        _activeNonErrorOverlay.value = OverlayLayer.MAIN_MENU
+    }
+
+    /**
+     * 全屏短按确定键打开双栏频道列表（不中断当前直播）。
+     */
+    fun openChannelList() {
+        if (_uiState.value.errorOverlay != null) return
+        val channels = _uiState.value.config?.channels.orEmpty()
+        if (channels.isEmpty()) return
+        digitInputBuffer.clear()
+        channelInfoBarTimer.hide()
+        _activeNonErrorOverlay.value = OverlayLayer.CHANNEL_LIST
+    }
+
+    /**
+     * 关闭当前导航浮层回到全屏直播（不中断当前直播）。
+     */
+    fun closeOverlay() {
+        _activeNonErrorOverlay.value = OverlayLayer.NONE
+    }
+
+    /**
+     * 从双栏频道列表选择频道：
+     * - 若选中当前正在播放的频道，仅关闭浮层回到直播，不重复重载播放器；
+     * - 若选中新频道，立即切台、持久化频道记忆并关闭浮层。
+     */
+    fun selectChannelFromList(channel: Channel) {
+        closeOverlay()
+        val currentPlayback = playbackCoordinator.playbackState.value
+        val alreadyActiveTarget = when (currentPlayback) {
+            is LivePlaybackState.Playing -> currentPlayback.channel.id == channel.id
+            is LivePlaybackState.Connecting -> currentPlayback.channel.id == channel.id
+            is LivePlaybackState.SwitchingLine -> currentPlayback.channel.id == channel.id
+            else -> false
+        }
+        if (alreadyActiveTarget) {
+            digitInputBuffer.clear()
+            pendingSwitchJob?.cancel()
+            pendingSwitchJob = null
+            _selectedChannel.value = channel
+            return
+        }
+        playChannel(channel)
+    }
+
+    /**
+     * 主菜单 7 项点击分发：
+     * - 电视直播：关闭主菜单回到直播；
+     * - 我的收藏 / 设置：优先调用票据 04/09 注入的回调，未接入时友好提示且不中断直播；
+     * - 电影 / 电视剧 / 搜索 / 观看历史：P2 阶段给出友好中文提示，不中断直播。
+     */
+    fun onMainMenuItemSelected(
+        item: MainMenuItem,
+        onOpenFavorites: (() -> Unit)? = null,
+        onOpenSettings: (() -> Unit)? = null,
+    ) {
+        when (item) {
+            MainMenuItem.LIVE_TV -> closeOverlay()
+            MainMenuItem.MOVIES,
+            MainMenuItem.SERIES,
+            MainMenuItem.SEARCH -> {
+                showToast(VOD_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
+            }
+
+            MainMenuItem.FAVORITES -> {
+                if (onOpenFavorites != null) {
+                    onOpenFavorites()
+                } else {
+                    showToast(FAVORITES_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
+                }
+            }
+
+            MainMenuItem.HISTORY -> {
+                showToast(NO_HISTORY_MESSAGE, autoDismissMs = toastDurationMs)
+            }
+
+            MainMenuItem.SETTINGS -> {
+                if (onOpenSettings != null) {
+                    onOpenSettings()
+                } else {
+                    showToast(SETTINGS_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
+                }
+            }
+        }
+    }
     fun setOverlay(layer: OverlayLayer) {
         if (layer != OverlayLayer.ERROR) {
             if (layer != OverlayLayer.NONE) {
@@ -248,6 +337,106 @@ class LiveViewModel(
         digitInputBuffer.clear()
         channelInfoBarTimer.cancel()
         playbackCoordinator.release()
+    }
+
+    private suspend fun handleConfigReady(newConfig: RemoteConfig) {
+        if (!initialPlaybackTriggered) {
+            val target = resolveInitialChannel(newConfig)
+            if (target != null) {
+                initialPlaybackTriggered = true
+                lastAppliedConfig = newConfig
+                _selectedChannel.value = target
+                channelInfoBarTimer.show()
+                playbackCoordinator.playChannel(target, newConfig.playback)
+            }
+            return
+        }
+
+        if (lastAppliedConfig == newConfig) return
+        lastAppliedConfig = newConfig
+
+        // 如果当前用户正在等待防抖换台，刷新待选频道元数据但不强行打断
+        val pendingSelected = _selectedChannel.value
+        if (pendingSelected != null) {
+            newConfig.channels.firstOrNull { it.id == pendingSelected.id }?.let { updated ->
+                _selectedChannel.value = updated
+            }
+        }
+
+        when (val playbackState = playbackCoordinator.playbackState.value) {
+            is LivePlaybackState.Playing -> reconcileActivePlayback(
+                playingChannel = playbackState.channel,
+                activeLineId = playbackState.lineId,
+                newConfig = newConfig,
+            )
+
+            is LivePlaybackState.Connecting -> reconcileActivePlayback(
+                playingChannel = playbackState.channel,
+                activeLineId = playbackState.lineId,
+                newConfig = newConfig,
+            )
+
+            is LivePlaybackState.SwitchingLine -> reconcileActivePlayback(
+                playingChannel = playbackState.channel,
+                activeLineId = playbackState.lineId,
+                newConfig = newConfig,
+            )
+
+            is LivePlaybackState.AllLinesFailed -> {
+                val target = newConfig.channels.firstOrNull { it.id == playbackState.channel.id }
+                    ?: newConfig.findDefaultChannel()
+                if (target != null) {
+                    _selectedChannel.value = target
+                    playbackCoordinator.playChannel(target, newConfig.playback)
+                }
+            }
+
+            LivePlaybackState.Idle -> {
+                val target = resolveInitialChannel(newConfig)
+                if (target != null) {
+                    _selectedChannel.value = target
+                    playbackCoordinator.playChannel(target, newConfig.playback)
+                }
+            }
+
+            is LivePlaybackState.PausedForLifecycle -> {
+                // 休眠/后台期间不主动起播，避免后台出声
+            }
+        }
+    }
+
+    /**
+     * 后台配置刷新生效时的直播协调策略：
+     * - 当前正在播放的频道仍存在于新配置中，且当前线路地址与请求头仍有效 → 不打断稳定直播；
+     * - 当前频道已被新配置删除 → 回退至新配置的默认频道；
+     * - 当前频道仍在但当前线路已被下线/替换为新地址 → 切换到新配置下该频道的可用线路。
+     */
+    private fun reconcileActivePlayback(
+        playingChannel: Channel,
+        activeLineId: String,
+        newConfig: RemoteConfig,
+    ) {
+        val updatedChannel = newConfig.channels.firstOrNull { it.id == playingChannel.id }
+        if (updatedChannel == null) {
+            val fallback = newConfig.findDefaultChannel()
+            if (fallback != null) {
+                _selectedChannel.value = fallback
+                playbackCoordinator.playChannel(fallback, newConfig.playback)
+            }
+            return
+        }
+
+        val currentLine = playingChannel.lines.firstOrNull { it.id == activeLineId }
+        val currentLineStillValid = currentLine != null && updatedChannel.lines.any { line ->
+            line.url == currentLine.url && line.headers == currentLine.headers
+        }
+        if (currentLineStillValid) {
+            // 频道存在且当前播放线路仍然有效，绝不打断稳定直播
+            return
+        }
+
+        _selectedChannel.value = updatedChannel
+        playbackCoordinator.playChannel(updatedChannel, newConfig.playback)
     }
 
     private suspend fun resolveInitialChannel(config: RemoteConfig): Channel? {
@@ -338,7 +527,12 @@ class LiveViewModel(
         }
 
         val isPendingSwitch = selectedChannel != null && selectedChannel.id != playbackChannel?.id
-        val channel = selectedChannel ?: playbackChannel ?: config?.findDefaultChannel()
+        val baseChannel = selectedChannel ?: playbackChannel ?: config?.findDefaultChannel()
+        val channel = if (baseChannel != null && config != null) {
+            config.channels.firstOrNull { it.id == baseChannel.id } ?: baseChannel
+        } else {
+            baseChannel
+        }
         val lineId = if (isPendingSwitch) {
             null
         } else {
@@ -406,5 +600,10 @@ class LiveViewModel(
         const val DEFAULT_TOAST_DURATION_MS = 1_800L
 
         const val CHANNEL_NOT_FOUND_MESSAGE = "没有这个频道"
+        const val VOD_COMING_SOON_MESSAGE = "点播功能即将上线"
+        const val NO_HISTORY_MESSAGE = "暂无观看历史"
+        const val FAVORITES_COMING_SOON_MESSAGE = "收藏功能即将上线"
+        const val SETTINGS_COMING_SOON_MESSAGE = "设置功能即将上线"
+        const val NO_PROGRAM_GUIDE_MESSAGE = "暂无节目单"
     }
 }

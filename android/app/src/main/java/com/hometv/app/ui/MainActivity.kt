@@ -1,6 +1,7 @@
 package com.hometv.app.ui
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -9,28 +10,51 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.hometv.app.HomeTvApplication
+import com.hometv.app.R
+import com.hometv.app.config.CachedConfigRepository
 import com.hometv.app.config.ConfigRepository
 import com.hometv.app.config.DefaultConfigEndpointProvider
+import com.hometv.app.config.FileConfigCacheStore
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
-import com.hometv.app.config.OnlineConfigRepository
+import com.hometv.app.config.RemoteConfigValidator
 import com.hometv.app.databinding.ActivityMainBinding
+import com.hometv.app.model.Channel
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.player.LivePlayer
+import com.hometv.app.power.AutoStartManager
+import com.hometv.app.power.DataStoreAutoStartPreferences
+import com.hometv.app.power.PlaybackLifecycleController
+import com.hometv.app.ui.input.BackPressAction
+import com.hometv.app.ui.input.BackPressHandler
+import com.hometv.app.ui.input.CenterKeyLongPressDetector
 import com.hometv.app.ui.overlay.ChannelInfoBarController
+import com.hometv.app.ui.overlay.ChannelListOverlayController
 import com.hometv.app.ui.overlay.ErrorOverlayController
+import com.hometv.app.ui.overlay.MainMenuOverlayController
+import com.hometv.app.ui.overlay.SettingsOverlayController
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
- * 电视端全屏直播主宿主 Activity（薄宿主，具体浮层与交互由独立 Controller/Dispatcher 承接）。
+ * 电视端全屏直播主宿主 Activity（薄宿主，具体浮层与交互由独立 Controller/Handler 承接）。
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var livePlayer: LivePlayer
     private lateinit var playbackCoordinator: LivePlaybackCoordinator
+    private lateinit var playbackLifecycleController: PlaybackLifecycleController
+    private lateinit var autoStartManager: AutoStartManager
     private lateinit var viewModel: LiveViewModel
     private lateinit var errorOverlayController: ErrorOverlayController
     private lateinit var channelInfoBarController: ChannelInfoBarController
+    private lateinit var mainMenuOverlayController: MainMenuOverlayController
+    private lateinit var channelListOverlayController: ChannelListOverlayController
+    private lateinit var settingsOverlayController: SettingsOverlayController
+    private lateinit var liveCenterKeyDetector: CenterKeyLongPressDetector
+    private lateinit var backPressHandler: BackPressHandler
+    private var consumeCenterUpFromOverlay: Boolean = false
+    private var latestAutoStartEnabled: Boolean = DataStoreAutoStartPreferences.DEFAULT_AUTO_START_ENABLED
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,6 +65,8 @@ class MainActivity : AppCompatActivity() {
 
         val container = (application as HomeTvApplication).appContainer
         val configRepository = resolveConfigRepository(container)
+        autoStartManager = container.autoStartManager
+            ?: AutoStartManager(this, DataStoreAutoStartPreferences.create(this))
         livePlayer = container.livePlayerFactory()
         livePlayer.attachSurface(binding.playerView)
 
@@ -54,6 +80,16 @@ class MainActivity : AppCompatActivity() {
             externalScope = lifecycleScope,
             channelMemoryStore = container.channelMemoryStore,
         )
+        playbackLifecycleController = PlaybackLifecycleController(
+            onSuspendPlayback = { viewModel.onHostStop() },
+            onResumePlayback = { viewModel.onHostStart() },
+        )
+        playbackLifecycleController.register(this)
+
+        liveCenterKeyDetector = CenterKeyLongPressDetector(scope = lifecycleScope)
+        backPressHandler = BackPressHandler(
+            clockMs = { SystemClock.elapsedRealtime() },
+        )
 
         errorOverlayController = ErrorOverlayController(
             loadingOverlay = binding.loadingOverlay,
@@ -64,6 +100,31 @@ class MainActivity : AppCompatActivity() {
         channelInfoBarController = ChannelInfoBarController(
             container = binding.infoBarContainer,
         )
+        settingsOverlayController = SettingsOverlayController(
+            container = binding.secondaryPanelContainer,
+            onToggleAutoStart = { toggleAutoStart() },
+            onClose = { viewModel.setOverlay(OverlayLayer.NONE) },
+        )
+
+        mainMenuOverlayController = MainMenuOverlayController(
+            container = binding.mainMenuContainer,
+            onItemSelected = { item ->
+                viewModel.onMainMenuItemSelected(
+                    item = item,
+                    onOpenFavorites = null, // 预留供票据 04 接入我的收藏页
+                    onOpenSettings = { viewModel.setOverlay(OverlayLayer.SETTINGS) },
+                )
+            },
+            onDismiss = { viewModel.closeOverlay() },
+        )
+
+        channelListOverlayController = ChannelListOverlayController(
+            container = binding.channelListContainer,
+            scope = lifecycleScope,
+            onChannelSelected = { channel -> viewModel.selectChannelFromList(channel) },
+            onDismiss = { viewModel.closeOverlay() },
+            onChannelLongPress = { channel -> onChannelLongPressed(channel) },
+        )
 
         observeUiState()
         viewModel.start()
@@ -71,16 +132,22 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        viewModel.onHostStart()
+        playbackLifecycleController.onHostStart()
     }
 
     override fun onStop() {
-        viewModel.onHostStop()
+        consumeCenterUpFromOverlay = false
+        liveCenterKeyDetector.cancel()
+        channelListOverlayController.cancelPendingGestures()
+        playbackLifecycleController.onHostStop()
         super.onStop()
     }
 
     override fun onDestroy() {
         channelInfoBarController.clear()
+        liveCenterKeyDetector.cancel()
+        channelListOverlayController.cancelPendingGestures()
+        playbackLifecycleController.unregister(this)
         livePlayer.detachSurface()
         playbackCoordinator.release()
         super.onDestroy()
@@ -90,44 +157,174 @@ class MainActivity : AppCompatActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             applyImmersiveFullscreen()
+        } else {
+            liveCenterKeyDetector.cancel()
+            channelListOverlayController.cancelPendingGestures()
         }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            if (handleKeyDown(event)) {
-                return true
-            }
-        }
-        return super.dispatchKeyEvent(event)
-    }
-
-    private fun handleKeyDown(event: KeyEvent): Boolean {
         val state = viewModel.uiState.value
         val keyCode = event.keyCode
 
-        if (keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0) {
-            if (viewModel.cancelDigitInput()) {
+        // 1. 返回键分层处理（数字输入取消 -> 关浮层回直播 -> 全屏 2000ms 双击退出）
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                liveCenterKeyDetector.cancel()
+                channelListOverlayController.cancelPendingGestures()
+                handleBackPressed(state)
+            }
+            return true
+        }
+
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            backPressHandler.reset()
+        }
+
+        if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
+            event.action == KeyEvent.ACTION_UP &&
+            consumeCenterUpFromOverlay
+        ) {
+            consumeCenterUpFromOverlay = false
+            return true
+        }
+
+        // 2. 遥控器菜单键/设置键快捷切换设置面板
+        if ((keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_SETTINGS) &&
+            !errorOverlayController.isErrorVisible()
+        ) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                liveCenterKeyDetector.cancel()
+                channelListOverlayController.cancelPendingGestures()
+                viewModel.cancelDigitInput()
+                val target = if (state.activeOverlay == OverlayLayer.SETTINGS) {
+                    OverlayLayer.NONE
+                } else {
+                    OverlayLayer.SETTINGS
+                }
+                viewModel.setOverlay(target)
+            }
+            return true
+        }
+
+        // 3. 导航浮层按键分发（打开期间不穿透触发底层全屏换台）
+        if (state.activeOverlay == OverlayLayer.MAIN_MENU) {
+            if (mainMenuOverlayController.dispatchKeyEvent(event)) {
+                if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
+                    event.action == KeyEvent.ACTION_DOWN
+                ) {
+                    consumeCenterUpFromOverlay = true
+                }
                 return true
             }
-            if (state.activeOverlay == OverlayLayer.NONE && state.infoBarVisible) {
-                viewModel.hideInfoBar()
+            if (isNavigationOrLiveControlKey(keyCode)) {
                 return true
             }
         }
 
+        if (state.activeOverlay == OverlayLayer.CHANNEL_LIST) {
+            if (channelListOverlayController.dispatchKeyEvent(event)) {
+                return true
+            }
+            if (isNavigationOrLiveControlKey(keyCode)) {
+                return true
+            }
+        }
+
+        if (state.activeOverlay == OverlayLayer.SETTINGS) {
+            if (keyCode == KeyEvent.KEYCODE_CHANNEL_UP ||
+                keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN ||
+                mapKeyCodeToDigit(keyCode) != null
+            ) {
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+
+        // 4. 全屏直播与故障浮层按键处理
+        if (handleLiveOrErrorKeyEvent(event, state)) {
+            return true
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun handleBackPressed(state: LiveUiState) {
+        if (state.activeOverlay == OverlayLayer.NONE &&
+            state.digitInput.isEmpty() &&
+            state.infoBarVisible
+        ) {
+            backPressHandler.reset()
+            viewModel.hideInfoBar()
+            return
+        }
+        when (val action = backPressHandler.onBackPressed(state.activeOverlay, state.digitInput.isNotEmpty())) {
+            BackPressAction.CancelDigitInput -> viewModel.cancelDigitInput()
+            is BackPressAction.CloseOverlay -> viewModel.closeOverlay()
+            is BackPressAction.ShowExitHint -> {
+                viewModel.showToast(
+                    message = action.message,
+                    autoDismissMs = BackPressHandler.DEFAULT_EXIT_WINDOW_MS,
+                )
+            }
+
+            BackPressAction.ExitApp -> finish()
+        }
+    }
+
+    private fun handleLiveOrErrorKeyEvent(event: KeyEvent, state: LiveUiState): Boolean {
+        val keyCode = event.keyCode
+
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
             if (state.digitInput.isNotEmpty()) {
-                if (event.repeatCount == 0) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     viewModel.confirmDigitInput()
                 }
                 return true
             }
             if (errorOverlayController.isErrorVisible()) {
-                if (event.repeatCount == 0) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     viewModel.onRetryPressed()
                 }
                 return true
+            }
+            if (state.activeOverlay == OverlayLayer.NONE) {
+                return when (event.action) {
+                    KeyEvent.ACTION_DOWN -> liveCenterKeyDetector.onKeyDown(event.repeatCount) {
+                        onLiveCenterLongPressed()
+                    }
+
+                    KeyEvent.ACTION_UP -> liveCenterKeyDetector.onKeyUp {
+                        viewModel.openChannelList()
+                    }
+
+                    else -> false
+                }
+            }
+        }
+
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            return false
+        }
+
+        if (state.activeOverlay == OverlayLayer.NONE) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (event.repeatCount == 0) {
+                        viewModel.openMainMenu()
+                    }
+                    return true
+                }
+
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.repeatCount == 0) {
+                        viewModel.showToast(
+                            LiveViewModel.NO_PROGRAM_GUIDE_MESSAGE,
+                            autoDismissMs = LiveViewModel.DEFAULT_TOAST_DURATION_MS,
+                        )
+                    }
+                    return true
+                }
             }
         }
 
@@ -160,6 +357,34 @@ class MainActivity : AppCompatActivity() {
         return false
     }
 
+    /**
+     * 全屏长按确定键扩展点（650ms）：预留供票据 04 接入切换当前频道收藏。
+     */
+    private fun onLiveCenterLongPressed() {
+        // 票据 04 将在此调用 FavoriteRepository 切换当前频道收藏
+    }
+
+    /**
+     * 双栏频道列表右栏长按确定键扩展点（650ms）：预留供票据 04 接入切换焦点频道收藏。
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun onChannelLongPressed(channel: Channel) {
+        // 票据 04 将在此调用 FavoriteRepository 切换指定频道收藏
+    }
+
+    private fun isNavigationOrLiveControlKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_DPAD_UP,
+        KeyEvent.KEYCODE_DPAD_DOWN,
+        KeyEvent.KEYCODE_DPAD_LEFT,
+        KeyEvent.KEYCODE_DPAD_RIGHT,
+        KeyEvent.KEYCODE_DPAD_CENTER,
+        KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_CHANNEL_UP,
+        KeyEvent.KEYCODE_CHANNEL_DOWN -> true
+
+        else -> mapKeyCodeToDigit(keyCode) != null
+    }
+
     private fun canSwitchChannelInOverlay(state: LiveUiState): Boolean =
         state.activeOverlay == OverlayLayer.NONE ||
             (state.activeOverlay == OverlayLayer.ERROR && state.errorOverlay is ErrorOverlayState.ChannelPlaybackFailed)
@@ -173,12 +398,44 @@ class MainActivity : AppCompatActivity() {
     private fun observeUiState() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                viewModel.uiState.collect { state ->
-                    errorOverlayController.render(state)
-                    channelInfoBarController.render(state)
-                    renderDigitInput(state.digitInput)
-                    renderToast(state.toastMessage)
+                launch {
+                    viewModel.uiState.collect { state ->
+                        errorOverlayController.render(state)
+                        channelInfoBarController.render(state)
+                        mainMenuOverlayController.render(state)
+                        channelListOverlayController.render(state)
+                        settingsOverlayController.render(
+                            visible = state.activeOverlay == OverlayLayer.SETTINGS,
+                            autoStartEnabled = latestAutoStartEnabled,
+                        )
+                        renderDigitInput(state.digitInput)
+                        renderToast(state.toastMessage)
+                    }
                 }
+                launch {
+                    autoStartManager.autoStartEnabled.collect { enabled ->
+                        latestAutoStartEnabled = enabled
+                        settingsOverlayController.render(
+                            visible = viewModel.uiState.value.activeOverlay == OverlayLayer.SETTINGS,
+                            autoStartEnabled = enabled,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun toggleAutoStart() {
+        val targetEnabled = !latestAutoStartEnabled
+        lifecycleScope.launch {
+            val result = autoStartManager.setAutoStartEnabled(targetEnabled)
+            latestAutoStartEnabled = result.enabled
+            settingsOverlayController.render(
+                visible = viewModel.uiState.value.activeOverlay == OverlayLayer.SETTINGS,
+                autoStartEnabled = result.enabled,
+            )
+            if (result.restrictedBySystem) {
+                viewModel.showToast(getString(R.string.settings_auto_start_restricted_toast))
             }
         }
     }
@@ -207,9 +464,16 @@ class MainActivity : AppCompatActivity() {
             return container.configRepository
         }
         val endpointProvider = DefaultConfigEndpointProvider(overrideUrl = overrideUrl)
-        return OnlineConfigRepository(
+        val validator = RemoteConfigValidator()
+        return CachedConfigRepository(
             endpointProvider = endpointProvider,
-            fetcher = OkHttpRemoteConfigFetcher(container.okHttpClient),
+            fetcher = OkHttpRemoteConfigFetcher(container.okHttpClient, validator = validator),
+            cacheStore = FileConfigCacheStore(
+                cacheDir = File(filesDir, "config_cache_override"),
+                validator = validator,
+            ),
+            backgroundScope = lifecycleScope,
+            validator = validator,
         )
     }
 
