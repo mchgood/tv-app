@@ -166,4 +166,87 @@ class MovieTest {
             assertEquals(CatalogMediaType.SERIES, jsonSeries.mediaType)
         }
     }
+
+    @Test fun 苹果CMS首页全是剧集时按二级电影子分类补拉并保留多版本电影线路() {
+        MockWebServer().use { server ->
+            // 1. 首次 ?ac=detail 为多页采集站首页，全是剧集和综艺，0 部电影
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    {
+                      "pagecount": 50,
+                      "total": 1000,
+                      "list": [
+                        {"vod_name": "热门短剧", "type_name": "短剧", "vod_play_url": "第1集$/s1.m3u8#第2集$/s2.m3u8"},
+                        {"vod_name": "大陆综艺秀", "type_name": "大陆综艺", "vod_play_url": "第1期$/v1.m3u8"}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            // 2. 自动请求 ?ac=list 发现二级电影子分类（优先跳过父分类 1 和伦理分类 99）
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    {
+                      "class": [
+                        {"type_id": 1, "type_name": "电影片"},
+                        {"type_id": 6, "type_name": "动作片"},
+                        {"type_id": 7, "type_name": "喜剧片"},
+                        {"type_id": 99, "type_name": "伦理片"}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            // 3. t=6 动作片（含 # 多清晰度/双语版本电影，不能误判为剧集）
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    {
+                      "list": [
+                        {
+                          "vod_name": "长安风云",
+                          "type_name": "动作片",
+                          "vod_year": "2024",
+                          "vod_play_from": "主线路",
+                          "vod_play_url": "HD国语$/ca_cn.m3u8#HD粤语$/ca_hk.m3u8"
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            // 4. t=7 喜剧片
+            server.enqueue(
+                MockResponse().setBody(
+                    """
+                    {
+                      "list": [
+                        {
+                          "vod_name": "假日奇缘",
+                          "type_name": "喜剧片",
+                          "vod_year": "2025",
+                          "vod_play_from": "极速",
+                          "vod_play_url": "正片$/holiday.m3u8"
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+
+            val source = CatalogSource("cms_cat", "cms", server.url("/cms").toString(), name = "测试库")
+            val movies = MovieReader.read(source, CatalogMediaType.MOVIE)
+
+            assertEquals(listOf("长安风云", "假日奇缘"), movies.map { it.title })
+            assertEquals(2, movies[0].lines.size)
+            assertEquals(server.url("/ca_cn.m3u8").toString(), movies[0].lines[0].url)
+            assertEquals(server.url("/ca_hk.m3u8").toString(), movies[0].lines[1].url)
+            assertEquals("/cms?ac=detail", server.takeRequest().path)
+            assertEquals("/cms?ac=list", server.takeRequest().path)
+            assertEquals("/cms?ac=detail&t=6", server.takeRequest().path)
+            assertEquals("/cms?ac=detail&t=7", server.takeRequest().path)
+        }
+    }
 }

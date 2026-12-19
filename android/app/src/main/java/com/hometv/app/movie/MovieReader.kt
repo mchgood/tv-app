@@ -34,31 +34,104 @@ data class Movie(
 ) : CatalogFilterable
 
 object MovieReader {
-    private val client = OkHttpClient.Builder().callTimeout(6, TimeUnit.SECONDS)
+    private val client = OkHttpClient.Builder().callTimeout(8, TimeUnit.SECONDS)
         .followRedirects(false).build()
     private val tags = Regex("<[^<>]{1,256}>")
     private val seriesTypeKeywords = listOf(
         "连续剧", "电视剧", "国产剧", "港台剧", "日韩剧", "欧美剧", "海外剧", "泰剧", "综艺", "动漫", "短剧",
     )
+    private val movieSubCategoryKeywords = listOf(
+        "动作片", "喜剧片", "科幻片", "爱情片", "剧情片", "战争片",
+        "恐怖片", "犯罪片", "悬疑片", "奇幻片", "冒险片", "灾难片", "动画电影", "纪录片", "记录片",
+    )
+    private val movieParentCategoryNames = setOf("电影", "电影片")
+    private val excludedCategoryKeywords = listOf(
+        "伦理", "福利", "成人", "里番", "写真", "情色", "理论", "解说", "预告", "综艺", "动漫", "短剧",
+    )
+    private const val MIN_CMS_MOVIES_BEFORE_CATEGORY_LOOKUP = 12
+    private const val MAX_CMS_CATEGORY_REQUESTS = 3
 
     fun read(source: CatalogSource, mediaType: CatalogMediaType = CatalogMediaType.MOVIE): List<Movie> {
         require(source.type in setOf("cms", "json"))
         val cms = source.type == "cms"
         val base = source.endpoint.toHttpUrl()
         val url = if (cms) base.newBuilder().setQueryParameter("ac", "detail").build() else base
+        val root = fetchJsonObject(url)
+        val initialRows = when {
+            cms -> root.getValue("list").jsonArray
+            mediaType == CatalogMediaType.SERIES ->
+                (root["series"] ?: root["items"])?.jsonArray ?: return emptyList()
+            else -> root.getValue("movies").jsonArray
+        }
+        val collected = LinkedHashMap<String, Movie>()
+        parseRows(initialRows, cms, base, source, mediaType).forEach { movie ->
+            collected.putIfAbsent(movie.title, movie)
+        }
+        // 苹果 CMS 采集站第 1 页混合更新常以剧集/短剧/综艺为主；仅当远端存在多页或满页数据时按二级电影子分类定向补拉
+        if (cms && mediaType == CatalogMediaType.MOVIE &&
+            collected.size < MIN_CMS_MOVIES_BEFORE_CATEGORY_LOOKUP &&
+            hasMoreCmsCatalogPages(root, initialRows.size)
+        ) {
+            val categoryIds = runCatching { fetchMovieCategoryIds(base) }.getOrDefault(emptyList())
+            for (typeId in categoryIds.take(MAX_CMS_CATEGORY_REQUESTS)) {
+                if (collected.size >= 60) break
+                val catUrl = base.newBuilder()
+                    .setQueryParameter("ac", "detail")
+                    .setQueryParameter("t", typeId)
+                    .build()
+                val catRows = runCatching {
+                    fetchJsonObject(catUrl)["list"]?.jsonArray
+                }.getOrNull() ?: continue
+                parseRows(catRows, cms = true, base = base, source = source, mediaType = mediaType).forEach { movie ->
+                    collected.putIfAbsent(movie.title, movie)
+                }
+            }
+        }
+        return collected.values.take(100)
+    }
+
+    private fun hasMoreCmsCatalogPages(root: JsonObject, currentSize: Int): Boolean {
+        val pageCount = (root["pagecount"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1
+        val total = (root["total"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: currentSize
+        return pageCount > 1 || total > currentSize || currentSize >= 15
+    }
+
+    private fun fetchJsonObject(url: okhttp3.HttpUrl): JsonObject {
         val body = client.newCall(Request.Builder().url(url).build()).execute().use {
             require(it.isSuccessful)
             val stream = requireNotNull(it.body).source()
             require(!stream.request(2_097_153))
             stream.readUtf8()
         }
-        val root = Json.parseToJsonElement(body).jsonObject
-        val rows = when {
-            cms -> root.getValue("list").jsonArray
-            mediaType == CatalogMediaType.SERIES ->
-                (root["series"] ?: root["items"])?.jsonArray ?: return emptyList()
-            else -> root.getValue("movies").jsonArray
+        return Json.parseToJsonElement(body).jsonObject
+    }
+
+    private fun fetchMovieCategoryIds(base: okhttp3.HttpUrl): List<String> {
+        val listUrl = base.newBuilder().setQueryParameter("ac", "list").build()
+        val classes = fetchJsonObject(listUrl)["class"] as? JsonArray ?: return emptyList()
+        val subIds = mutableListOf<String>()
+        val parentIds = mutableListOf<String>()
+        for (el in classes) {
+            val obj = el as? JsonObject ?: continue
+            val id = (obj["type_id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val name = (obj["type_name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (id.isEmpty() || name.isEmpty()) continue
+            if (excludedCategoryKeywords.any(name::contains)) continue
+            when {
+                movieSubCategoryKeywords.any(name::contains) -> subIds.add(id)
+                name in movieParentCategoryNames -> parentIds.add(id)
+            }
         }
+        return if (subIds.isNotEmpty()) subIds else parentIds
+    }
+
+    private fun parseRows(
+        rows: JsonArray,
+        cms: Boolean,
+        base: okhttp3.HttpUrl,
+        source: CatalogSource,
+        mediaType: CatalogMediaType,
+    ): List<Movie> {
         fun resolve(raw: String) = raw.takeIf { it.isNotBlank() }?.let { base.resolve(it) }
             ?.takeIf { it.scheme in setOf("http", "https") && it.username.isEmpty() && it.password.isEmpty() }
             ?.toString()
@@ -103,21 +176,32 @@ object MovieReader {
                 val typeName = field("type_name")
                 val playUrl = field("vod_play_url")
                 val playFroms = field("vod_play_from").split("$$$").map { it.trim() }
-                val isSeriesItem = seriesTypeKeywords.any(typeName::contains) || '#' in playUrl
+                val isExplicitMovieType = (movieSubCategoryKeywords.any(typeName::contains) || typeName in movieParentCategoryNames) &&
+                    !seriesTypeKeywords.any(typeName::contains)
+                val isSeriesItem = seriesTypeKeywords.any(typeName::contains) || (!isExplicitMovieType && '#' in playUrl)
                 when (mediaType) {
                     CatalogMediaType.MOVIE -> {
                         if (isSeriesItem) return@mapIndexedNotNull null
                         playUrl.split("$$$").forEachIndexed { groupIdx, group ->
-                            if (group.isBlank() || '#' in group) return@forEachIndexed
-                            val dollarIdx = group.indexOf('$')
-                            val segLabel = if (dollarIdx > 0) group.substring(0, dollarIdx).trim() else ""
-                            val rawAddr = if (dollarIdx >= 0) group.substring(dollarIdx + 1).trim() else group.trim()
-                            val lineLabel = playFroms.getOrNull(groupIdx).orEmpty().ifBlank { segLabel }
-                            addLine(
-                                lineId = "${source.id.ifBlank { "cms" }}-m$itemIndex-l${groupIdx + 1}",
-                                label = lineLabel,
-                                rawUrl = rawAddr,
-                            )
+                            if (group.isBlank()) return@forEachIndexed
+                            val segments = if ('#' in group) group.split('#') else listOf(group)
+                            segments.forEachIndexed { segIdx, segment ->
+                                if (segment.isBlank()) return@forEachIndexed
+                                val dollarIdx = segment.indexOf('$')
+                                val segLabel = if (dollarIdx > 0) segment.substring(0, dollarIdx).trim() else ""
+                                val rawAddr = if (dollarIdx >= 0) segment.substring(dollarIdx + 1).trim() else segment.trim()
+                                val fromName = playFroms.getOrNull(groupIdx).orEmpty()
+                                val lineLabel = when {
+                                    fromName.isNotBlank() && segLabel.isNotBlank() && segments.size > 1 -> "$fromName · $segLabel"
+                                    fromName.isNotBlank() -> fromName
+                                    else -> segLabel
+                                }
+                                addLine(
+                                    lineId = "${source.id.ifBlank { "cms" }}-m$itemIndex-l${groupIdx + 1}-${segIdx + 1}",
+                                    label = lineLabel,
+                                    rawUrl = rawAddr,
+                                )
+                            }
                         }
                     }
                     CatalogMediaType.SERIES -> {

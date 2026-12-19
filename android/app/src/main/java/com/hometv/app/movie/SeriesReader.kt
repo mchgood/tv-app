@@ -22,7 +22,7 @@ import okhttp3.Request
  */
 object SeriesReader {
     private val client = OkHttpClient.Builder()
-        .callTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .followRedirects(false)
         .build()
 
@@ -32,27 +32,84 @@ object SeriesReader {
         "欧美剧", "美剧", "韩剧", "日剧", "台剧", "港剧", "泰剧",
         "海外剧", "短剧", "综艺", "动漫",
     )
+    private val seriesSubCategoryKeywords = listOf(
+        "国产剧", "大陆剧", "港台剧", "香港剧", "台湾剧", "欧美剧", "日韩剧", "韩国剧", "日本剧", "海外剧", "泰国剧",
+    )
+    private val seriesParentCategoryNames = setOf("连续剧", "电视剧", "剧集")
+    private val excludedCategoryKeywords = listOf(
+        "伦理", "福利", "成人", "里番", "写真", "情色", "理论", "解说", "预告",
+    )
     private val movieOnlyTypeHints = listOf(
         "电影", "动作片", "喜剧片", "爱情片", "科幻片", "恐怖片", "剧情片", "战争片", "纪录片",
     )
+    private const val MIN_CMS_SERIES_BEFORE_CATEGORY_LOOKUP = 12
+    private const val MAX_CMS_CATEGORY_REQUESTS = 2
 
     fun read(source: CatalogSource): List<Series> {
         require(source.type in setOf("cms", "json"))
         val cms = source.type == "cms"
         val base = source.endpoint.toHttpUrl()
         val url = if (cms) base.newBuilder().setQueryParameter("ac", "detail").build() else base
+        val root = fetchJsonObject(url) ?: return emptyList()
+        if (!cms) {
+            return parseJsonRoot(root, base, source)
+        }
+        val collected = LinkedHashMap<String, Series>()
+        parseCmsRoot(root, base, source).forEach { item ->
+            collected.putIfAbsent(item.title, item)
+        }
+        // 若 CMS 多页站点首页剧集不足，按二级电视剧子分类定向补拉
+        val initialCount = (root["list"] as? JsonArray)?.size ?: 0
+        if (collected.size < MIN_CMS_SERIES_BEFORE_CATEGORY_LOOKUP && hasMoreCmsCatalogPages(root, initialCount)) {
+            val categoryIds = runCatching { fetchSeriesCategoryIds(base) }.getOrDefault(emptyList())
+            for (typeId in categoryIds.take(MAX_CMS_CATEGORY_REQUESTS)) {
+                if (collected.size >= 60) break
+                val catUrl = base.newBuilder()
+                    .setQueryParameter("ac", "detail")
+                    .setQueryParameter("t", typeId)
+                    .build()
+                val catRoot = runCatching { fetchJsonObject(catUrl) }.getOrNull() ?: continue
+                parseCmsRoot(catRoot, base, source).forEach { item ->
+                    collected.putIfAbsent(item.title, item)
+                }
+            }
+        }
+        return collected.values.take(100)
+    }
+
+    private fun hasMoreCmsCatalogPages(root: JsonObject, currentSize: Int): Boolean {
+        val pageCount = (root["pagecount"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 1
+        val total = (root["total"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: currentSize
+        return pageCount > 1 || total > currentSize || currentSize >= 15
+    }
+
+    private fun fetchJsonObject(url: HttpUrl): JsonObject? {
         val body = client.newCall(Request.Builder().url(url).build()).execute().use { response ->
             require(response.isSuccessful)
             val stream = requireNotNull(response.body).source()
             require(!stream.request(2_097_153))
             stream.readUtf8()
         }
-        val root = Json.parseToJsonElement(body) as? JsonObject ?: return emptyList()
-        return if (cms) {
-            parseCmsRoot(root, base, source)
-        } else {
-            parseJsonRoot(root, base, source)
+        return Json.parseToJsonElement(body) as? JsonObject
+    }
+
+    private fun fetchSeriesCategoryIds(base: HttpUrl): List<String> {
+        val listUrl = base.newBuilder().setQueryParameter("ac", "list").build()
+        val classes = fetchJsonObject(listUrl)?.get("class") as? JsonArray ?: return emptyList()
+        val subIds = mutableListOf<String>()
+        val parentIds = mutableListOf<String>()
+        for (el in classes) {
+            val obj = el as? JsonObject ?: continue
+            val id = (obj["type_id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            val name = (obj["type_name"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (id.isEmpty() || name.isEmpty()) continue
+            if (excludedCategoryKeywords.any(name::contains)) continue
+            when {
+                seriesSubCategoryKeywords.any(name::contains) -> subIds.add(id)
+                name in seriesParentCategoryNames -> parentIds.add(id)
+            }
         }
+        return if (subIds.isNotEmpty()) subIds else parentIds
     }
 
     private fun parseCmsRoot(
