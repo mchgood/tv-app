@@ -41,7 +41,9 @@ if mode == 'restart':
     draft = get('/v1/admin/channels', headers={'Authorization':'Bearer '+auth['token']})
     published = get('/config.json')
     assert len(draft['channels']) == 1 and draft['channels'][0]['name'] == '测试频道375'
-    assert published['revision'] == 2 and len(published['channels']) == 2
+    assert published['revision'] == 4 and len(published['channels']) == 2
+    assert len(draft['guide']) == 1 and len(published['guide']) == 2
+    assert draft['playback']['firstFrameMs'] == 4500
     print('重启后草稿与已发布版本分别保留')
 PY
 }

@@ -3,6 +3,10 @@ export interface Channel {
   name: string;
   url: string;
   public: boolean;
+  group?: string;
+  number?: number;
+  logo?: string;
+  backups?: string[];
 }
 export interface Programme {
   channelId: string;
@@ -14,6 +18,7 @@ export interface Programme {
 export interface Draft {
   guide?: Programme[];
   channels: Channel[];
+  playback?: { firstFrameMs: number; stallMs: number; retryMs: number };
   version: number;
   revision: number;
   defaultChannelId: string | null;
