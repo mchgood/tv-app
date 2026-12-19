@@ -120,7 +120,11 @@ class LiveViewModelConfigCacheTest {
         val store = FileConfigCacheStore(tempFolder.newFolder("vm-cache-first"), ioDispatcher = dispatcher)
         store.saveNewCurrent(
             CachedConfigRecord(
-                config = sampleConfig(revision = 1, defaultChannelId = "cctv1"),
+                config = sampleConfig(revision = 1, defaultChannelId = "cctv1").copy(
+                    guide = kotlinx.serialization.json.Json.parseToJsonElement(
+                        """[{},{"channelId":"cctv1","title":"离线节目","start":1,"end":4102444800}]"""
+                    ),
+                ),
                 etag = "\"rev-1\"",
                 updatedAtMs = 1_000L,
             ),
@@ -161,6 +165,7 @@ class LiveViewModelConfigCacheTest {
         refreshGate.complete(FetchResult.Failure(ConfigFailureReason.NETWORK_ERROR, "TIMEOUT"))
         runCurrent()
         assertEquals(1, player.playedRequests.size)
+        assertEquals("离线节目", vm.uiState.value.currentProgramGuide?.currentProgram)
         assertEquals(0, player.stopCount)
         assertEquals(1, vm.uiState.value.config?.revision)
 

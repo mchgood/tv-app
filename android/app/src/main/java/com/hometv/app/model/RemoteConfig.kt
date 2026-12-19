@@ -20,7 +20,10 @@ data class RemoteConfig(
     val features: FeatureFlags = FeatureFlags(),
     val family: FamilyRules = FamilyRules(),
     val update: UpdateInfo? = null,
+    val guide: kotlinx.serialization.json.JsonElement? = null,
 ) {
+    val schedule by lazy { ProgrammeGuide(guide) }
+
     /**
      * 按维护者指定的默认频道编号查找默认频道，不自动回退为列表第一台。
      */

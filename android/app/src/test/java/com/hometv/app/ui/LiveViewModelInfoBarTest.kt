@@ -218,6 +218,24 @@ class LiveViewModelInfoBarTest {
         assertFalse("宿主停止时信息栏应隐藏并取消计时", vm.uiState.value.infoBarVisible)
     }
 
+    @Test
+    fun `配置节目单驱动当前进度和预告`() = runTest(StandardTestDispatcher()) {
+        val guide = """
+            "guide": [
+              {"channelId":"nature","start":100,"end":200,"title":"晨间"},
+              {"channelId":"nature","start":200,"end":300,"title":"新闻"}
+            ],
+        """
+        server.enqueue(MockResponse().setBody(threeChannelConfig("nature").replaceFirst("{", "{$guide")))
+        val vm = createViewModel(FakeLivePlayer(), StandardTestDispatcher(testScheduler))
+        vm.start()
+        runCurrent()
+        val info = vm.uiState.value.currentProgramGuide
+        assertEquals("晨间", info?.currentProgram)
+        assertEquals(50, info?.progressPercent)
+        assertEquals("新闻", info?.nextProgram)
+    }
+
     private fun kotlinx.coroutines.test.TestScope.createViewModel(
         player: FakeLivePlayer,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
@@ -231,6 +249,7 @@ class LiveViewModelInfoBarTest {
             configRepository = repo,
             playbackCoordinator = LivePlaybackCoordinator(player, backgroundScope),
             externalScope = backgroundScope,
+            clockMs = { 150_000L },
             channelMemoryStore = InMemoryChannelMemoryStore(),
             programGuideProvider = programGuideProvider,
         )

@@ -32,6 +32,21 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await page
+      .locator("article")
+      .last()
+      .getByText("节目单", { exact: true })
+      .click();
+    await click("添加节目");
+    await page.getByPlaceholder("节目名称").fill("早间新闻");
+    await page.getByLabel("开始时间").fill("2030-01-01T08:00");
+    await page.getByLabel("结束时间").fill("2030-01-01T09:00");
+    await page
+      .getByPlaceholder("公开回看地址（可选）")
+      .fill("https://tv.example.org/archive.m3u8");
+    await page.getByText("确认节目单和回看地址可公开").click();
+    await click("保存节目单");
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
     await click("发布配置");
     await page
       .getByText("已发布 v" + (width === 375 ? 2 : 1), { exact: true })
@@ -39,6 +54,8 @@ try {
     const data = await page.evaluate(() =>
       fetch("/config.json").then((r) => r.json()),
     );
+    assert.equal(data.guide.length, width === 375 ? 2 : 1);
+    assert.equal(data.guide.at(-1).title, "早间新闻");
     assert.equal(
       data.channels.find((c) => c.id === data.defaultChannelId).name,
       title,
@@ -52,7 +69,9 @@ try {
       await first.getByText("编辑测试").waitFor();
       await first.getByText("删除").click();
       await click("确认删除");
-      await page.getByText("编辑测试", { exact: true }).waitFor({ state: "detached" });
+      await page
+        .getByText("编辑测试", { exact: true })
+        .waitFor({ state: "detached" });
       assert.equal(await page.locator("article").count(), 1);
       assert.deepEqual(
         await page.evaluate(() => fetch("/config.json").then((r) => r.json())),

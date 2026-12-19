@@ -32,7 +32,16 @@ class Channel(Input):
         return value
 
 
+class Programme(Input):
+    channelId: str
+    title: str = Field(min_length=1, max_length=96)
+    start: int = Field(ge=0, le=253402300799)
+    end: int = Field(ge=1, le=253402300799)
+    replayUrl: str | None = None
+
+
 class Draft(Input):
+    guide: list[Programme] = Field(default_factory=list, max_length=5000)
     version: int = Field(ge=0)
     defaultChannelId: str | None
     channels: list[Channel]
@@ -46,6 +55,13 @@ class Draft(Input):
             else self.defaultChannelId is not None
         ):
             raise ValueError("请检查默认频道和频道编号")
+        ends = {}
+        for row in sorted(self.guide, key=lambda r: r.start):
+            if row.channelId not in ids or row.end <= row.start or row.start < ends.get(row.channelId, 0):
+                raise ValueError("请检查节目时段和频道")
+            ends[row.channelId] = row.end
+            if row.replayUrl is not None:
+                Channel.public_url(row.replayUrl)
         return self
 
 
@@ -85,10 +101,17 @@ class Catalog:
         )
 
     def state(self, draft):
-        return dict(draft.model_dump(), revision=self.revision())
+        state = draft.model_dump()
+        if not draft.guide:
+            state.pop("guide")
+        return dict(state, revision=self.revision())
 
     def check_origins(self, draft, previous=None):
         approved = os.environ["PUBLIC_ORIGINS"].split(",")
+        for row in draft.guide:
+            if row.replayUrl:
+                if "/".join(row.replayUrl.split("/", 3)[:3]) not in approved:
+                    raise HTTPException(422, "回看来源未获准公开")
         unchanged = {c.id: c.url for c in previous.channels} if previous else {}
         for channel in draft.channels:
             if unchanged.get(channel.id) == channel.url:
@@ -137,6 +160,8 @@ class Catalog:
                     for i, c in enumerate(draft.channels, 1)
                 ],
             )
+            if draft.guide:
+                config["guide"] = [row.model_dump(exclude_none=True) for row in draft.guide]
             # 同卷原子替换，静态文件本身是发布版本的唯一依据。
             temporary = None
             try:

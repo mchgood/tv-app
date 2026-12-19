@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var favoritesOverlayController: FavoritesOverlayController
     private lateinit var settingsOverlayController: SettingsOverlayController
     private lateinit var liveCenterKeyDetector: CenterKeyLongPressDetector
+    private lateinit var guidePanel: com.hometv.app.ui.overlay.GuidePanel
     private lateinit var backPressHandler: BackPressHandler
     private var consumeCenterUpFromOverlay: Boolean = false
     private var latestAutoStartEnabled: Boolean = DataStoreAutoStartPreferences.DEFAULT_AUTO_START_ENABLED
@@ -94,6 +95,7 @@ class MainActivity : AppCompatActivity() {
         playbackLifecycleController.register(this)
 
         liveCenterKeyDetector = CenterKeyLongPressDetector(scope = lifecycleScope)
+        guidePanel = com.hometv.app.ui.overlay.GuidePanel(binding.root, viewModel::playReplay)
         backPressHandler = BackPressHandler(
             clockMs = { SystemClock.elapsedRealtime() },
         )
@@ -156,6 +158,7 @@ class MainActivity : AppCompatActivity() {
         channelListOverlayController.cancelPendingGestures()
         favoritesOverlayController.cancelPendingGestures()
         playbackLifecycleController.onHostStop()
+        guidePanel.close()
         super.onStop()
     }
 
@@ -184,6 +187,8 @@ class MainActivity : AppCompatActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val state = viewModel.uiState.value
         val keyCode = event.keyCode
+
+        if (guidePanel.dispatch(event)) return true
 
         // 1. 返回键分层处理（数字输入取消 -> 关浮层回直播 -> 全屏 2000ms 双击退出）
         if (keyCode == KeyEvent.KEYCODE_BACK) {
@@ -287,6 +292,7 @@ class MainActivity : AppCompatActivity() {
             viewModel.hideInfoBar()
             return
         }
+        if (state.activeOverlay == OverlayLayer.NONE && state.digitInput.isEmpty() && viewModel.returnToLive()) return
         when (val action = backPressHandler.onBackPressed(state.activeOverlay, state.digitInput.isNotEmpty())) {
             BackPressAction.CancelDigitInput -> viewModel.cancelDigitInput()
             is BackPressAction.CloseOverlay -> viewModel.closeOverlay()
@@ -347,10 +353,17 @@ class MainActivity : AppCompatActivity() {
 
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
                     if (event.repeatCount == 0) {
-                        viewModel.showToast(
-                            LiveViewModel.NO_PROGRAM_GUIDE_MESSAGE,
-                            autoDismissMs = LiveViewModel.DEFAULT_TOAST_DURATION_MS,
-                        )
+                        val now = System.currentTimeMillis() / 1000
+                        val channel = state.currentChannel
+                        val rows = channel?.let { state.config?.schedule?.today(it.id, now) }
+                        if (channel == null || rows.isNullOrEmpty()) {
+                            viewModel.showToast(LiveViewModel.NO_PROGRAM_GUIDE_MESSAGE)
+                        } else {
+                            viewModel.cancelDigitInput()
+                            viewModel.hideInfoBar()
+                            liveCenterKeyDetector.cancel()
+                            guidePanel.open(channel.name, rows, now)
+                        }
                     }
                     return true
                 }

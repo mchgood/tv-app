@@ -4,7 +4,15 @@ export interface Channel {
   url: string;
   public: boolean;
 }
+export interface Programme {
+  channelId: string;
+  title: string;
+  start: number;
+  end: number;
+  replayUrl?: string | null;
+}
 export interface Draft {
+  guide?: Programme[];
   channels: Channel[];
   version: number;
   revision: number;
