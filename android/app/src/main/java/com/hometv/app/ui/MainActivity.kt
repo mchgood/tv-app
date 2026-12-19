@@ -77,6 +77,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var backPressHandler: BackPressHandler
     private lateinit var searchEngine: MultiSourceSearchEngine
     private lateinit var searchHistoryStore: SearchHistoryStore
+    private var settingsAccess: com.hometv.app.device.DeviceAccess? = null
     private var catalogDialog: android.app.Dialog? = null
     private var lastRules: com.hometv.app.model.FamilyRules? = null
     private var activeSearchDialog: SearchDialog? = null
@@ -92,6 +93,7 @@ class MainActivity : AppCompatActivity() {
         applyImmersiveFullscreen()
 
         val container = (application as HomeTvApplication).appContainer
+        settingsAccess = container.deviceAccess
         val configRepository = resolveConfigRepository(container)
         autoStartManager = container.autoStartManager
             ?: AutoStartManager(this, DataStoreAutoStartPreferences.create(this))
@@ -211,7 +213,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openProtectedSettings(access: com.hometv.app.device.DeviceAccess?) {
-        val rules = viewModel.uiState.value.config?.family ?: return
+        val rules = viewModel.uiState.value.config?.family ?: access?.family() ?: com.hometv.app.model.FamilyRules()
         if (!rules.pinRequired) {
             viewModel.setOverlay(OverlayLayer.SETTINGS)
             return
@@ -311,12 +313,11 @@ class MainActivity : AppCompatActivity() {
                 channelListOverlayController.cancelPendingGestures()
                 favoritesOverlayController.cancelPendingGestures()
                 viewModel.cancelDigitInput()
-                val target = if (state.activeOverlay == OverlayLayer.SETTINGS) {
-                    OverlayLayer.NONE
+                if (state.activeOverlay == OverlayLayer.SETTINGS) {
+                    viewModel.setOverlay(OverlayLayer.NONE)
                 } else {
-                    OverlayLayer.SETTINGS
+                    openProtectedSettings(settingsAccess)
                 }
-                viewModel.setOverlay(target)
             }
             return true
         }
