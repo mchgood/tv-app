@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Subscriptions from "./Subscriptions.vue";
 import { ref } from "vue";
 import {
   ElButton,
@@ -214,6 +215,12 @@ function publish() {
           >
         </div>
       </header>
+      <Subscriptions
+        :busy="busy"
+        :version="state.version"
+        :run="run"
+        @saved="state = $event"
+      />
       <details>
         <summary>播放策略与发布历史</summary>
         <div class="policy">

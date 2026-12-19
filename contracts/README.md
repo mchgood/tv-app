@@ -40,3 +40,14 @@ update.mode 取 silent、recommended 或 required。应用校验版本、包名�
 管理员 GET /v1/admin/releases 按新到旧列出版本和频道数。POST /v1/admin/releases/{revision}/rollback 携带当前 version 与 revision，将选中版本的频道草稿与播放策略恢复并重新发布。并发变化返回 409，已撤销的来源不能借回滚重新公开。历史记录自启用此功能起建立。
 
 本机通过服务端编排、重复编号、来源限制、并发回滚和静态配置内容测试。桌面和手机视口、重启持久化、停止 API 后 Android JVM 读取回归通过。电视真机切换备用源待测。
+
+## 订阅管理（#12）
+
+以下接口位于 `/v1/admin/subscriptions`，均要求维护者登录。
+
+- GET 根路径列出部署批准的来源，返回 source、active、runs（刷新尝试次数）和 error（最近错误，成功为空）。
+- POST `/preview` 传草稿 version 和二选一的 text 或 source。返回拟合并的 channels、重复记录数 duplicates 和内容摘要 digest，不保存。外部来源只接受已配置的名称。
+- POST `/apply` 重传上述输入，加 digest 和 public=true。服务端重新读取并校验，内容或版本变化返回 409。成功返回草稿，外部来源同时加入每小时刷新。无变化不增加草稿版本。
+- POST `/refresh` 立即刷新所有已启用来源，返回最新状态。每个来源独立提交，失败保留旧草稿。格式错误或未批准返回 422，下载异常和超时分别为 502、504，批量刷新时在各自 error 中展示原因。
+
+支持 UTF-8 扩展 M3U（EXTINF、group-title、tvg-logo）、TXT（分类名,#genre# 和频道名,地址，多线路用 # 分隔）、JSON 数组或 channels 数组（每项含 name、url 或 urls 数组，可选 group 和 logo）。全半角、大小写、空白、下划线和短横线差异按同名合并，采用首个名称和首个非空台标，线路按出现顺序去重。已有编排优先，新频道追加。定时刷新以来源和标准化名称关联原频道编号，人工改过的整组线路保留，已删除频道不自动重建。上游缺少的频道保留供人工处理。所有线路和台标仍需通过 PUBLIC_ORIGINS 检查。电视端协议不变。

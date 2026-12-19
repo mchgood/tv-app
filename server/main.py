@@ -3,24 +3,27 @@ import secrets
 import time
 from pathlib import Path
 
+import subscriptions
+from catalog import Catalog, Draft, Release
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, SecretStr
 
-from catalog import Catalog, Draft, Release
-
 
 class Login(BaseModel):
     password: SecretStr
 
 
-def create_app():
+def create_app(*, transport=subscriptions.download, interval=3600):
     password = os.environ["ADMIN_PASSWORD"].encode()
     if len(password) < 16:
         raise RuntimeError("请设置至少 16 字节的维护密码")
+    catalog = Catalog(Path(os.environ["HOMETV_DATA"]))
+    feeds = subscriptions.Subscriptions(catalog, transport, interval)
     app = FastAPI(
+        lifespan=feeds.lifespan,
         title="家视维护后台",
         docs_url=None,
         redoc_url=None,
@@ -71,8 +74,6 @@ def create_app():
 
     protected = APIRouter(dependencies=[Depends(authenticate)])
 
-    catalog = Catalog(Path(os.environ["HOMETV_DATA"]))
-
     @protected.get("/channels")
     def draft():
         with catalog.transaction() as db:
@@ -94,6 +95,7 @@ def create_app():
     def rollback(revision: int, body: Release):
         return catalog.publish(body, restore=revision)
 
+    protected.include_router(feeds.router)
     api.include_router(protected)
     app.include_router(api)
     return app
