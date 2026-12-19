@@ -39,6 +39,10 @@ if mode == 'restart':
     auth = get('/v1/admin/login', data=json.dumps({'password':os.environ['ADMIN_PASSWORD']}).encode(),
                headers={'Content-Type':'application/json'})
     draft = get('/v1/admin/channels', headers={'Authorization':'Bearer '+auth['token']})
+    policy = get('/v1/admin/devices', headers={'Authorization':'Bearer '+auth['token']})
+    assert policy['limit'] == 1 and policy['graceDays'] == 2
+    assert len(policy['devices']) == 1 and policy['devices'][0]['enabled']
+    print('重启后设备登记与授权策略保留')
     published = get('/config.json')
     assert len(draft['channels']) == 1 and draft['channels'][0]['name'] == '测试频道375'
     assert published['revision'] == 4 and len(published['channels']) == 2
@@ -46,7 +50,7 @@ if mode == 'restart':
 PY
 }
 check_api online
-(cd admin && node smoke.mjs)
+(cd admin && node smoke.mjs && node device-smoke.mjs)
 compose restart
 check_api restart
 compose stop api
