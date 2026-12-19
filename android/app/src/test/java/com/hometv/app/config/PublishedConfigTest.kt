@@ -17,6 +17,8 @@ class PublishedConfigTest {
         }
         require(result is FetchResult.Success)
         assertEquals(4, result.config.revision)
+        assertEquals("电影库375", result.config.catalogs.single().name)
+        assertEquals("cms", result.config.catalogs.single().type)
         assertEquals(4500L, result.config.playback.firstFrameMs)
         val channel = requireNotNull(result.config.findDefaultChannel())
         val guide = result.config.guide as kotlinx.serialization.json.JsonArray

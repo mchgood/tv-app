@@ -41,6 +41,15 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await click("添加片库");
+    await page.getByPlaceholder("片库名称").fill("电影库" + width);
+    await page
+      .getByPlaceholder("公开接口地址")
+      .fill("https://tv.example.org/movies");
+    await page.getByText("确认片库接口可公开").click();
+    await click("保存片库");
+    await click("停用");
+    await click("启用");
     if (width === 375) {
       await page.locator("summary").filter({ hasText: "播放策略" }).click();
       const threshold = page.locator(".policy input").first();
@@ -76,6 +85,12 @@ try {
     );
     assert.equal(data.guide.length, width === 375 ? 2 : 1);
     assert.equal(data.guide.at(-1).title, "早间新闻");
+    assert.equal(data.catalogs[0].type, "cms");
+    await click("删除片库");
+    await click("确认删除");
+    await page
+      .getByText("电影库" + width, { exact: true })
+      .waitFor({ state: "detached" });
     assert.equal(
       data.channels.find((c) => c.id === data.defaultChannelId).name,
       title,

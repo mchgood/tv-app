@@ -11,6 +11,7 @@ from pydantic import BaseModel, SecretStr
 
 from devices import mount_devices
 from catalog import Catalog, Draft, Release
+from movies import register_movies
 
 
 class Login(BaseModel):
@@ -88,6 +89,8 @@ def create_app():
     @protected.post("/releases")
     def publish(body: Release):
         return catalog.publish(body)
+
+    register_movies(protected, catalog)
 
     @protected.get("/releases")
     def history():

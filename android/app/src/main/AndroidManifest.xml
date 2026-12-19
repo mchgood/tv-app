@@ -37,6 +37,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".movie.MoviePlayerActivity" android:exported="false" />
+
         <!-- 开机自启接收器默认关闭，由家人按设备在设置中自行开启 -->
         <receiver
             android:name=".power.BootCompletedReceiver"

@@ -199,6 +199,7 @@ class Catalog:
             return 0
 
     def publish(self, request, restore=None):
+        from movies import published_sources
         with self.transaction() as db:
             draft = self.read(db)
             if request.version != draft.version or request.revision != self.revision():
@@ -228,6 +229,9 @@ class Catalog:
                 config["guide"] = [
                     row.model_dump(exclude_none=True) for row in draft.guide
                 ]
+            sources = published_sources(db, config["revision"], restore)
+            if sources:
+                config["catalogs"] = sources
             if draft.playback:
                 config["playback"] = draft.playback.model_dump()
             db.execute(

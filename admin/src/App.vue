@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GuideEditor from "./GuideEditor.vue";
+import MovieCatalogs from "./MovieCatalogs.vue";
 import type { Programme } from "./api";
 import DevicePanel from "./DevicePanel.vue";
 import { ref } from "vue";
@@ -63,7 +64,7 @@ function versions() {
 function restore(id: number) {
   run(async () => {
     await ElMessageBox.confirm(
-      "将覆盖当前频道草稿并重新发布为新版本。",
+      "将覆盖当前频道及片库草稿并重新发布为新版本。",
       "恢复版本 v" + id,
       { confirmButtonText: "恢复并发布", cancelButtonText: "取消" },
     );
@@ -327,6 +328,13 @@ function publish() {
       <p>
         发布后，电视刷新配置即可取得新频道。已有上次观看记录时优先恢复原频道。
       </p>
+      <MovieCatalogs
+        :draft="state"
+        :busy="busy"
+        :run="run"
+        :blank="blank"
+        @saved="state = $event"
+      />
       <DevicePanel @expired="state = undefined" />
     </main>
     <GuideEditor ref="guideEditor" :busy="busy" @save="saveGuide" />
