@@ -6,6 +6,7 @@ import com.hometv.app.channel.ChannelMemoryStore
 import com.hometv.app.channel.ChannelNavigator
 import com.hometv.app.channel.DigitInputBuffer
 import com.hometv.app.config.ConfigRepository
+import com.hometv.app.config.ConfigSource
 import com.hometv.app.config.ConfigState
 import com.hometv.app.config.RefreshTrigger
 import com.hometv.app.favorites.ChannelFavoritesStore
@@ -23,10 +24,12 @@ import com.hometv.app.ui.overlay.MainMenuItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
@@ -48,6 +51,7 @@ class LiveViewModel(
     infoBarHideDelayMs: Long = ChannelInfoBarTimer.DEFAULT_HIDE_DELAY_MS,
     private val programGuideProvider: ((Channel) -> ProgramGuideInfo?)? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val deviceConfigFlow: Flow<RemoteConfig?> = flowOf(null),
 ) : ViewModel() {
 
     private val scope: CoroutineScope = externalScope ?: viewModelScope
@@ -77,9 +81,24 @@ class LiveViewModel(
     private var toastDismissJob: Job? = null
     private val lastErrorRefreshAtMs = mutableMapOf<String, Long>()
 
+    private val effectiveConfigState: Flow<ConfigState> = combine(
+        configRepository.configState,
+        deviceConfigFlow,
+    ) { publicState, deviceConfig ->
+        // 设备分组配置优先于公开配置生效；设备服务故障、禁用或未配置时自动回退公开配置，不阻塞直播
+        if (deviceConfig != null) {
+            ConfigState.Ready(
+                config = deviceConfig,
+                source = ConfigSource.NETWORK,
+            )
+        } else {
+            publicState
+        }
+    }
+
     init {
         val baseFlow = combine(
-            configRepository.configState,
+            effectiveConfigState,
             playbackCoordinator.playbackState,
             _activeNonErrorOverlay,
             _toastMessage,
@@ -119,7 +138,7 @@ class LiveViewModel(
         }
 
         scope.launch {
-            configRepository.configState.collect { configState ->
+            effectiveConfigState.collect { configState ->
                 if (configState is ConfigState.Ready) {
                     handleConfigReady(configState.config)
                 }
@@ -321,13 +340,15 @@ class LiveViewModel(
     /**
      * 主菜单 7 项点击分发：
      * - 电视直播：关闭主菜单回到直播；
+     * - 电影 / 电视剧 / 搜索：有可用片库且功能开启时打开对应浮层，浏览期间不中断直播；
      * - 我的收藏：直接打开本机收藏浮层；
      * - 设置：优先调用回调打开设置面板，未接入时友好提示且不中断直播；
-     * - 电视剧 / 搜索 / 观看历史：P2 阶段给出友好中文提示，不中断直播。
+     * - 观看历史：未交付阶段给出友好中文提示，不中断直播。
      */
     fun onMainMenuItemSelected(
         item: MainMenuItem,
         onOpenMovies: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
+        onOpenSeries: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
         onOpenSearch: ((List<com.hometv.app.model.CatalogSource>) -> Unit)? = null,
         onOpenSettings: (() -> Unit)? = null,
     ) {
@@ -343,7 +364,13 @@ class LiveViewModel(
                 }
             }
             MainMenuItem.SERIES -> {
-                showToast(VOD_COMING_SOON_MESSAGE, autoDismissMs = toastDurationMs)
+                val config = uiState.value.config
+                if (config == null || !config.features.series || config.catalogs.isEmpty() || onOpenSeries == null) {
+                    showToast("暂无可用电视剧片库")
+                } else {
+                    closeOverlay()
+                    onOpenSeries(config.catalogs)
+                }
             }
             MainMenuItem.SEARCH -> {
                 val config = uiState.value.config

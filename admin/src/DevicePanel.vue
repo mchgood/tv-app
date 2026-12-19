@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
 import { ElButton, ElMessage } from "element-plus";
-import { request, authenticated } from "./api";
-type Device = { deviceId: string; enabled: boolean };
-type Policy = { limit: number | null; graceDays: number; devices: Device[] };
-const emit = defineEmits(["expired"]);
+import { request, authenticated, type DeviceGroup, type DeviceItem } from "./api";
+type Policy = { limit: number | null; graceDays: number; devices: DeviceItem[] };
+defineProps<{
+  groups: DeviceGroup[];
+}>();
+const emit = defineEmits(["expired", "moved"]);
 const state = ref<Policy>();
 const busy = ref(false);
 async function load() {
@@ -37,17 +39,29 @@ function save() {
     ElMessage.success("设备策略已保存");
   });
 }
-function toggle(device: Device) {
+function toggle(device: DeviceItem) {
   run(async () => {
     const enabled = !device.enabled;
     await request("devices/" + device.deviceId, "PUT", { enabled });
     device.enabled = enabled;
   });
 }
+function changeGroup(device: DeviceItem, rawGroupId: string) {
+  const nextGroupId = rawGroupId || null;
+  run(async () => {
+    await request("devices/" + device.deviceId, "PUT", {
+      groupId: nextGroupId,
+    });
+    device.groupId = nextGroupId;
+    ElMessage.success("设备分组已更新");
+    emit("moved");
+  });
+}
+defineExpose({ reload: () => run(load) });
 onMounted(() => run(load));
 </script>
 <template>
-  <section>
+  <section class="device-section">
     <header>
       <h2>设备管理</h2>
       <el-button :disabled="busy" @click="run(load)">刷新设备</el-button>
@@ -85,19 +99,45 @@ onMounted(() => run(load));
         :key="device.deviceId"
         class="device"
       >
-        <span>{{ device.deviceId }}</span>
-        <el-button
-          :disabled="busy"
-          :type="device.enabled ? 'danger' : 'primary'"
-          plain
-          @click="toggle(device)"
-          >{{ device.enabled ? "禁用" : "启用" }}</el-button
-        >
+        <span class="device-id">{{ device.deviceId }}</span>
+        <div class="device-actions">
+          <select
+            class="group-select"
+            :disabled="busy"
+            :value="device.groupId ?? ''"
+            aria-label="所属家庭分组"
+            @change="
+              changeGroup(
+                device,
+                ($event.target as HTMLSelectElement).value,
+              )
+            "
+          >
+            <option value="">全局默认组</option>
+            <option
+              v-for="group in groups"
+              :key="group.groupId"
+              :value="group.groupId"
+            >
+              {{ group.name }}
+            </option>
+          </select>
+          <el-button
+            :disabled="busy"
+            :type="device.enabled ? 'danger' : 'primary'"
+            plain
+            @click="toggle(device)"
+            >{{ device.enabled ? "禁用" : "启用" }}</el-button
+          >
+        </div>
       </div>
     </template>
   </section>
 </template>
 <style scoped>
+.device-section {
+  margin-top: 20px;
+}
 form,
 .device {
   display: flex;
@@ -109,11 +149,14 @@ label {
   display: grid;
   gap: 6px;
 }
-input {
+input,
+.group-select {
   width: 165px;
+  max-width: 100%;
   padding: 8px;
   border: 1px solid #c0c7d5;
   border-radius: 4px;
+  background: white;
   font: inherit;
 }
 .device {
@@ -122,5 +165,15 @@ input {
   padding: 14px 0;
   border-top: 1px solid #edf0f6;
   overflow-wrap: anywhere;
+}
+.device-id {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.device-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 </style>

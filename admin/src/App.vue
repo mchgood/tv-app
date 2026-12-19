@@ -3,8 +3,10 @@ import GuideEditor from "./GuideEditor.vue";
 import MovieCatalogs from "./MovieCatalogs.vue";
 import UpdatePublisher from "./UpdatePublisher.vue";
 import Subscriptions from "./Subscriptions.vue";
-import type { Programme } from "./api";
+import HealthPanel from "./HealthPanel.vue";
+import type { DeviceGroup, Programme } from "./api";
 import DevicePanel from "./DevicePanel.vue";
+import GroupsPanel from "./GroupsPanel.vue";
 import { ref } from "vue";
 import {
   ElButton,
@@ -25,6 +27,9 @@ import {
   type Channel,
 } from "./api";
 const guideEditor = ref<InstanceType<typeof GuideEditor>>();
+const groupsPanel = ref<InstanceType<typeof GroupsPanel>>();
+const devicePanel = ref<InstanceType<typeof DevicePanel>>();
+const deviceGroups = ref<DeviceGroup[]>([]);
 const guideChannel = ref("");
 function saveGuide(rows: Programme[]) {
   run(async () => {
@@ -123,7 +128,7 @@ function signIn() {
   });
 }
 function edit(c = blank()) {
-  form.value = { group: "直播", ...c, public: false };
+  form.value = { group: "直播", familyOnly: false, ...c, public: false };
   backups.value = (c.backups ?? []).join("\n");
   editing.value = true;
 }
@@ -148,13 +153,20 @@ function submit() {
   run(async () => {
     const channels = [...state.value!.channels];
     const index = channels.findIndex((c) => c.id === form.value.id);
+    const nextBackups = backups.value
+      .split("\n")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    const allUrls = new Set([form.value.url, ...nextBackups]);
+    const familyOnlyUrls = (form.value.familyOnlyUrls ?? []).filter((u) =>
+      allUrls.has(u),
+    );
     channels[index < 0 ? channels.length : index] = {
       ...form.value,
       logo: form.value.logo || undefined,
-      backups: backups.value
-        .split("\n")
-        .map((x) => x.trim())
-        .filter(Boolean),
+      backups: nextBackups,
+      familyOnly: form.value.familyOnly ? true : undefined,
+      familyOnlyUrls: familyOnlyUrls.length ? familyOnlyUrls : undefined,
     };
     await save(channels, state.value!.defaultChannelId ?? form.value.id);
   });
@@ -336,6 +348,10 @@ function publish() {
       <p>
         发布后，电视刷新配置即可取得新频道。已有上次观看记录时优先恢复原频道。
       </p>
+      <HealthPanel
+        :draft-version="state.version"
+        @expired="state = undefined"
+      />
       <MovieCatalogs
         :draft="state"
         :busy="busy"
@@ -344,7 +360,19 @@ function publish() {
         @saved="state = $event"
       />
       <UpdatePublisher :busy="busy" @publish="run" />
-      <DevicePanel @expired="state = undefined" />
+      <GroupsPanel
+        ref="groupsPanel"
+        :global-channels="state.channels"
+        @expired="state = undefined"
+        @changed="(items) => (deviceGroups = items)"
+        @deleted="devicePanel?.reload()"
+      />
+      <DevicePanel
+        ref="devicePanel"
+        :groups="deviceGroups"
+        @expired="state = undefined"
+        @moved="groupsPanel?.reload()"
+      />
     </main>
     <GuideEditor ref="guideEditor" :busy="busy" @save="saveGuide" />
     <el-dialog
@@ -386,6 +414,9 @@ function publish() {
         />
         <small
           >仅限获准的公开来源。请勿填写凭据、内网地址或带查询参数的链接。</small
+        >
+        <el-checkbox v-model="form.familyOnly"
+          >家庭专属频道（服务端不可达时不自动降级，以电视端为准）</el-checkbox
         >
         <el-checkbox v-model="form.public"
           >确认频道信息和线路可向所有人公开</el-checkbox

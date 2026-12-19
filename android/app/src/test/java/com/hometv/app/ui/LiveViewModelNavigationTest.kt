@@ -145,6 +145,12 @@ class LiveViewModelNavigationTest {
             assertTrue(vm.uiState.value.playbackState is LivePlaybackState.Playing)
             assertEquals(0, player.stopCount)
 
+            // 点击“电视剧”（无片库配置时） -> 友好提示“暂无可用电视剧片库”，不中断直播
+            vm.onMainMenuItemSelected(MainMenuItem.SERIES)
+            runCurrent()
+            assertEquals("暂无可用电视剧片库", vm.uiState.value.toastMessage)
+            assertEquals(0, player.stopCount)
+
             // 点击“观看历史” -> 友好提示，不中断直播
             vm.onMainMenuItemSelected(MainMenuItem.HISTORY)
             runCurrent()

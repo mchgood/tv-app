@@ -44,6 +44,7 @@ import com.hometv.app.update.UpdateService
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -101,6 +102,7 @@ class MainActivity : AppCompatActivity() {
             externalScope = lifecycleScope,
             channelMemoryStore = container.channelMemoryStore,
             favoritesStore = container.channelFavoritesStore,
+            deviceConfigFlow = container.deviceAccess?.configs() ?: flowOf(null),
         )
         playbackLifecycleController = PlaybackLifecycleController(
             onSuspendPlayback = { viewModel.onHostStop() },
@@ -149,6 +151,7 @@ class MainActivity : AppCompatActivity() {
                 viewModel.onMainMenuItemSelected(
                     item = item,
                     onOpenMovies = { com.hometv.app.movie.MovieDialog(this, it).show() },
+                    onOpenSeries = { com.hometv.app.movie.SeriesDialog(this, it).show() },
                     onOpenSearch = { catalogs -> openSearchDialog(catalogs) },
                     onOpenSettings = { viewModel.setOverlay(OverlayLayer.SETTINGS) },
                 )

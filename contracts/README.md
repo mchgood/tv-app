@@ -74,3 +74,53 @@ expiresAt 是服务端 Unix 毫秒时间，按每次成功请求时刻加 graceD
 - POST `/refresh` 立即刷新所有已启用来源，返回最新状态。每个来源独立提交，失败保留旧草稿。格式错误或未批准返回 422，下载异常和超时分别为 502、504，批量刷新时在各自 error 中展示原因。
 
 支持 UTF-8 扩展 M3U（EXTINF、group-title、tvg-logo）、TXT（分类名,#genre# 和频道名,地址，多线路用 # 分隔）、JSON 数组或 channels 数组（每项含 name、url 或 urls 数组，可选 group 和 logo）。全半角、大小写、空白、下划线和短横线差异按同名合并，采用首个名称和首个非空台标，线路按出现顺序去重。已有编排优先，新频道追加。定时刷新以来源和标准化名称关联原频道编号，人工改过的整组线路保留，已删除频道不自动重建。上游缺少的频道保留供人工处理。所有线路和台标仍需通过 PUBLIC_ORIGINS 检查。电视端协议不变。
+
+## 影视分类、筛选与排序元数据（#20）
+
+在 #18 片库协议基础上，电视端可选解析以下用于海报墙筛选与排序的字段（缺失或格式异常时安全降级，不影响片单展示与播放）：
+
+- **苹果 CMS（`type: "cms"`）**：类型优先读取 `vod_class`（按常见分隔符拆分为多标签），缺失时回退 `type_name`；地区读取 `vod_area`；年份读取 `vod_year`（提取 1900–2100 有效四位年份）；更新时间优先读取 `vod_time`，缺失时回退 `vod_time_add`（兼容标准日期时间与秒/毫秒 Unix 时间戳）；热度优先读取 `vod_hits`（及周/月/日点击），缺失时回退 `vod_score`/`vod_douban_score`。
+- **自定义 JSON（`type: "json"`）**：电影读取 `movies`，电视剧读取 `series`（或 `items`）。类型兼容 `categories`/`genres`/`category`/`genre`/`type`（数组或分隔字符串）；地区兼容 `area`/`region`；年份读取 `year`；更新时间兼容 `updatedAt`/`updated_at`/`updateTime`/`time`；热度兼容 `popularity`/`hits`/`hot`/`score`/`rating`。
+- 筛选选项由当前已加载片库动态汇总去重后排序（年份新到旧，类型与地区确定性排序）；排序支持**最近更新**与**热度**两种稳定模式，筛选无匹配时保留筛选栏焦点并可一键重置。
+
+## 播放源健康检测（#13）
+
+以下接口位于 `/v1/admin/health`，均要求维护者登录。所有检测结果明确标注 `probeSource: "server"`，仅代表服务端所在网络的探测结果，最终以电视端实际播放为准。
+
+- `GET /v1/admin/health`：返回全局探测说明、降级阈值、定时开关与间隔、汇总统计 `summary`（含 `totalChannels`、`totalLines`、`okLines`、`failedLines`、`unknownLines`、`degradedLines`、`familyOnlyLines`、`lastCheckedAt`）、各频道线路健康状态 `channels` 与最近历史记录 `history`。
+- `POST /v1/admin/health/check`：手动触发一次探测。可选传入 `{"channelId":"..."}` 定向检测单频道，留空则检测全部草稿线路。若已有检测正在运行返回 409。单条线路超时或异常互相隔离，错误摘要经过脱敏处理（不保留 URL、主机 IP 与凭据参数）。探测期间不持有数据库写锁，不阻塞草稿编辑与配置发布。
+- `PUT /v1/admin/health/lines/{lineId}`：传入 `{"familyOnly": true|false}` 切换单条线路的家庭专属保护标记，返回最新健康快照；找不到线路返回 404。
+
+频道草稿另支持可选字段 `familyOnly`（布尔，默认 false）、`skipGlobalDisable`（布尔，默认 false）与 `familyOnlyUrls`（属于该频道的线路地址数组），并可通过环境变量 `HEALTH_FAMILY_ONLY_ORIGINS`（逗号分隔）按来源声明家庭专属线路。定时后台检测通过 `HEALTH_CHECK_ENABLED`（默认关闭）与 `HEALTH_CHECK_INTERVAL`（默认 3600 秒）配置，降级阈值通过 `HEALTH_DEGRADE_THRESHOLD`（默认 2）配置。
+
+普通公网线路连续失败达到阈值后自动标记为 `degraded=true`，发布公开配置时将其 `priority` 排在健康线路之后（保留稳定线路编号，不从配置删除）；重新探测成功后自动清除降级标记，再次发布即恢复原有优先级。家庭专属线路即使服务器连续探测不可达，也不会被降级、停用或移出配置，后台标示“服务端不可达（以电视端为准）”。电视端 `GET /config.json` 协议结构不变。
+
+## 家庭分组与差异化配置（#16）
+
+管理接口在 `/v1/admin` 下新增设备分组管理，并扩展设备归属字段（均存储于私有 `devices.db`，禁止对外静态托管）：
+
+| 方法和路径 | JSON 输入 | 成功响应 |
+| --- | --- | --- |
+| GET /v1/admin/groups | 无 | `groups` 列表（`groupId`、`name`、`overrides`、`deviceCount`） |
+| POST /v1/admin/groups | `name`、可选 `overrides` | 201，返回新建分组；重名返回 409 |
+| PUT /v1/admin/groups/{groupId} | `name`、可选 `overrides` | 200，更新名称或覆盖配置；不存在 404，重名 409 |
+| DELETE /v1/admin/groups/{groupId} | 无 | 204，删除分组并将组内设备 `groupId` 重置为 `null`（自动回退全局默认组） |
+| GET /v1/admin/devices | 无 | 每台设备新增 `groupId`（字符串或 `null`） |
+| PUT /v1/admin/devices/{deviceId} | `enabled` 与/或 `groupId`（`null` 表示移回全局默认组） | 200，返回更新后的 `deviceId`、`enabled`、`groupId` |
+
+分组覆盖配置 `overrides` 采用按项覆盖语义，未覆盖字段为 `null` 或省略，继承全局已发布配置，列表采用整项替换：
+
+- `defaultChannelId`：覆盖默认频道，写入时校验必须存在于该分组最终有效频道列表中；若后续全局重新发布删除了该频道，实时合并时自动安全回退到最终有效频道列表内的有效默认台。
+- `channels`：可选整表替换频道与播放源，支持公开或家庭受限线路（HTTP/HTTPS/RTSP/UDP/RTP、备用线路与可选请求头），绝不写入公开 `/config.json`。
+- `features`：部分字段覆盖 `elder`、`favoritesOnly`、`movies`、`series`、`search`，未指定项继承全局。
+- `family`：预留给 #28 的家庭限制覆盖字段（`blockedChannels`、`blockedCategories`、`blockedKeywords`、`pinRequired`、`pinHash`）；`pinHash` 仅存于服务端，绝不下发到公开 `/config.json` 或电视端 `GET /v1/config`。
+
+`GET /v1/config` 根据已鉴权设备当前所属分组实时合并全局已发布配置与分组覆盖配置返回。未分组或新登记设备自动继承全局配置。电视端在 `DeviceAccess` 校验通过后优先应用设备合并配置，设备服务故障、未配置、超期或被禁用时独立回退公开配置，不阻塞正常直播，且不影响本机按设备保存的开机自启偏好。Nginx `/v1/` 反向代理放行 `GET`、`POST`、`PUT`、`DELETE`（其中 `/v1/admin/` 仅对可信维护网络开放）。
+
+## 电视剧片库与分集格式（#19）
+
+沿用 #18 已发布的片库列表 `catalogs:[{id,name,type,endpoint}]` 与限流安全策略（6 秒超时、禁止重定向、2 MiB 上限、仅 HTTP(S)、禁止凭据与远程插件，每库最多读取 100 部）。电影与电视剧按类型及分集结构严格分离，禁止将缺失集号的线路误合并到任何剧集或自动顺延编号：
+
+- **苹果 CMS（`type="cms"`）**：向 `endpoint` 追加 `ac=detail`，读取 `list` 中剧集条目（含 `vod_name`、`vod_year`、`vod_pic`、`vod_actor`、`vod_content`、`vod_play_from`、`vod_play_url`，可选 `vod_season`）。`vod_play_url` 按 `$$$` 拆分多条线路组，组内按 `#` 拆分分集项，每项格式为 `标签$地址`；仅识别带明确正整数集号的标签（如 `第01集`、`第2季第04集`、`EP03`、`S02E05`、`01`、`08-重逢`），丢弃“高清”“正片”等无集号片段。各季按季号升序、每季分集按集号升序，同季同集保留多条播放线路。
+- **自定义 JSON（`type="json"`）**：读取顶层 `series` 数组，每项含 `title`（必填）、可选 `id`、`year`、`poster`、`actors`、`summary`，支持单季平铺 `episodes` 或多季 `seasons:[{season,title,episodes}]`。每个分集须包含正整数 `episode`（兼容 `episodeNumber`/`number`）及至少一条有效 `url` 或 `lines:[{id,label,url}]`。
+- **点播播放状态扩展点**：电视端 `SeriesPlaybackController` 与 `VodPlaybackObserver` / `VodPlaybackObserverRegistry` 暴露当前作品标识、季号、集号、线路列表、播放阶段（`VodPlaybackPhase`）与进度回调，供后续 #22（观看历史续播）与 #23（点播换源）直接挂载。
