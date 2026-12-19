@@ -193,9 +193,10 @@ class LivePlaybackDiagnosticsIntegrationTest {
                 coordinator.release()
                 jobs.forEach { it.join() }
 
-                // 收集已送达请求（并发异步到达顺序以 failureReason 区分）
+                // 收集全部已送达请求（并发异步到达顺序以 failureReason 区分，解码异常后还可能伴随全线路失败事件）
+                assertTrue(jobs.size >= 2)
                 val bodies = buildList {
-                    repeat(2) {
+                    repeat(jobs.size) {
                         val req = server.takeRequest(2, TimeUnit.SECONDS)
                         assertNotNull(req)
                         add(req!!.body.readUtf8())
