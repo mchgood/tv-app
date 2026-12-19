@@ -1,6 +1,7 @@
 package com.hometv.app.player
 
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -60,6 +61,13 @@ sealed interface PlayerEvent {
  */
 interface LivePlayer {
     val events: StateFlow<PlayerEvent>
+
+    /**
+     * 无损播放器事件流，避免同帧连续发出的瞬时事件（如 FirstFrameRendered 后紧跟 Playing）
+     * 被 StateFlow 合并丢弃；未覆写时默认回退至 [events]。
+     */
+    val eventStream: Flow<PlayerEvent>
+        get() = events
 
     fun attachSurface(playerView: PlayerView)
 

@@ -35,7 +35,6 @@ data class ChannelInfoBarState(
 
     companion object {
         const val DEFAULT_FALLBACK_TEXT = "TV"
-        private const val MIN_CHANNEL_NUMBER_DIGITS = 3
         private const val MAX_ASCII_FALLBACK_LENGTH = 8
         private const val MAX_CJK_FALLBACK_LENGTH = 4
 
@@ -99,12 +98,9 @@ data class ChannelInfoBarState(
         }
 
         /**
-         * 频道号补零格式化（至少 3 位，如 1 -> "001"、15 -> "015"、108 -> "108"）。
+         * 频道号补零格式化（委托 [ChannelNumberFormatter]，与双栏频道列表、我的收藏保持一致）。
          */
-        fun formatChannelNumber(number: Int): String {
-            if (number < 0) return "---"
-            return number.toString().padStart(MIN_CHANNEL_NUMBER_DIGITS, '0')
-        }
+        fun formatChannelNumber(number: Int): String = ChannelNumberFormatter.format(number)
 
         /**
          * 将时间戳格式化为 24 小时制 HH:mm（兼容 Android 6.0 / API 23）。

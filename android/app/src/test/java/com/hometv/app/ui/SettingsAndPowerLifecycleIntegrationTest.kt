@@ -38,6 +38,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.Duration
 
 /**
  * MainActivity 设置面板（开机自启）与休眠恢复生命周期端到端接缝测试（Android 6.0 / API 23）。
@@ -239,6 +240,10 @@ class SettingsAndPowerLifecycleIntegrationTest {
             toastView.text.toString(),
         )
         assertEquals("自启受限不应中断正在进行的直播", 0, fakePlayer.stopCount)
+
+        // 自启受限轻提示应在 3000ms 后自动消失，不常驻画面
+        shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(LiveViewModel.DEFAULT_AUTO_DISMISS_TOAST_MS + 100L))
+        assertEquals("自启受限提示应自动消失", View.GONE, toastView.visibility)
 
         controller.pause().stop().destroy()
     }

@@ -145,7 +145,7 @@ class FavoritesPanelModel {
         val rows = favorites.mapIndexed { index, channel ->
             ChannelRowItem(
                 channel = channel,
-                formattedNumber = ChannelListModel.formatChannelNumber(channel.number),
+                formattedNumber = ChannelNumberFormatter.format(channel.number),
                 isPlaying = channel.id == playingChannelId,
                 isFavorite = true,
                 isFocused = index == clampedIndex,

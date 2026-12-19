@@ -3,13 +3,16 @@ package com.hometv.app.ui
 import com.hometv.app.config.CachedConfigRecord
 import com.hometv.app.config.CachedConfigRepository
 import com.hometv.app.config.ConfigFailureReason
+import com.hometv.app.config.ConfigRepository
 import com.hometv.app.config.DefaultConfigEndpointProvider
 import com.hometv.app.config.FetchResult
 import com.hometv.app.config.FileConfigCacheStore
+import com.hometv.app.config.RefreshResult
 import com.hometv.app.config.RefreshTrigger
 import com.hometv.app.config.RemoteConfigFetcher
 import com.hometv.app.model.Channel
 import com.hometv.app.model.PlaybackLine
+import com.hometv.app.model.PlaybackPolicy
 import com.hometv.app.model.RemoteConfig
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.playback.LivePlaybackState
@@ -213,7 +216,11 @@ class LiveViewModelConfigCacheTest {
         )
 
         val responses = ArrayDeque<FetchResult>()
+        // 冷启动后台静默刷新：304
         responses.addLast(FetchResult.NotModified)
+        // 全线路失败自动触发 PLAYBACK_ERROR 刷新：服务端此时尚未发布新线路，返回 304
+        responses.addLast(FetchResult.NotModified)
+        // 随后服务端发布新线路，后台刷新下发 v2
         responses.addLast(
             FetchResult.Success(
                 config = RemoteConfig(
@@ -396,7 +403,271 @@ class LiveViewModelConfigCacheTest {
         assertEquals("https://demo.invalid/cctv1-migrated.m3u8", player.playedRequests.last().url)
     }
 
-    private fun sampleConfig(revision: Int, defaultChannelId: String): RemoteConfig = RemoteConfig(
+    @Test
+    fun `全部线路失效自动触发 PLAYBACK_ERROR 刷新配置，新线路下发后自动恢复播放且受 retryMs 节流保护`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = FileConfigCacheStore(tempFolder.newFolder("vm-playback-error-refresh"), ioDispatcher = dispatcher)
+        store.saveNewCurrent(
+            CachedConfigRecord(
+                config = sampleConfig(revision = 1, defaultChannelId = "cctv1", retryMs = 15_000L),
+                etag = "\"rev-1\"",
+                updatedAtMs = 1_000L,
+            ),
+        )
+
+        val responses = ArrayDeque<FetchResult>()
+        // 冷启动后台静默刷新：304
+        responses.addLast(FetchResult.NotModified)
+        // 首次 AllLinesFailed 触发 PLAYBACK_ERROR 刷新：返回更新后的有效新线路
+        responses.addLast(
+            FetchResult.Success(
+                config = RemoteConfig(
+                    schemaVersion = 1,
+                    revision = 2,
+                    defaultChannelId = "cctv1",
+                    channels = listOf(
+                        Channel(
+                            id = "cctv1",
+                            number = 1,
+                            name = "综合频道",
+                            group = "央视",
+                            lines = listOf(
+                                PlaybackLine(id = "l1-fresh", url = "https://demo.invalid/cctv1-fresh.m3u8", priority = 1),
+                            ),
+                        ),
+                    ),
+                    playback = PlaybackPolicy(retryMs = 15_000L),
+                ),
+                rawJson = "{}",
+                etag = "\"rev-2\"",
+            ),
+        )
+        // 节流窗口结束后再次触发 PLAYBACK_ERROR 刷新：304
+        responses.addLast(FetchResult.NotModified)
+
+        val recordedTriggers = mutableListOf<RefreshTrigger>()
+        val baseRepo = CachedConfigRepository(
+            endpointProvider = DefaultConfigEndpointProvider(overrideUrl = "https://demo.invalid/config.json"),
+            fetcher = object : RemoteConfigFetcher {
+                override suspend fun fetch(url: String, etag: String?): FetchResult =
+                    responses.removeFirstOrNull() ?: FetchResult.NotModified
+            },
+            cacheStore = store,
+            backgroundScope = backgroundScope,
+        )
+        val spyRepo = object : ConfigRepository by baseRepo {
+            override suspend fun refreshNow(trigger: RefreshTrigger): RefreshResult {
+                recordedTriggers += trigger
+                return baseRepo.refreshNow(trigger)
+            }
+        }
+
+        val player = FakeLivePlayer()
+        val vm = LiveViewModel(
+            configRepository = spyRepo,
+            playbackCoordinator = LivePlaybackCoordinator(player, backgroundScope, clock = { testScheduler.currentTime }),
+            externalScope = backgroundScope,
+            clockMs = { testScheduler.currentTime },
+        )
+
+        vm.start()
+        runCurrent()
+        assertEquals(1, player.playedRequests.size)
+        assertEquals("l1", player.playedRequests.single().lineId)
+
+        // 全部线路失效 -> 自动触发 RefreshTrigger.PLAYBACK_ERROR -> 拉到新线路 l1-fresh 自动起播恢复
+        player.emitErrorForLatest(PlayerErrorType.NETWORK, "HTTP_404")
+        runCurrent()
+
+        assertEquals(
+            "全线路失败应触发一次 PLAYBACK_ERROR 刷新",
+            1,
+            recordedTriggers.count { it == RefreshTrigger.PLAYBACK_ERROR },
+        )
+        assertEquals(2, player.playedRequests.size)
+        assertEquals("l1-fresh", player.playedRequests.last().lineId)
+        assertEquals("https://demo.invalid/cctv1-fresh.m3u8", player.playedRequests.last().url)
+
+        // 新线路在节流窗口（15_000ms）内再次失败 -> 不得立即再次触发 PLAYBACK_ERROR（防死循环）
+        advanceTimeBy(5_000L)
+        player.emitErrorForLatest(PlayerErrorType.NETWORK, "HTTP_503")
+        runCurrent()
+        assertEquals(
+            "retryMs 节流窗口内同频道不得重复触发 PLAYBACK_ERROR",
+            1,
+            recordedTriggers.count { it == RefreshTrigger.PLAYBACK_ERROR },
+        )
+
+        // 超过节流窗口后再次重试失败 -> 允许触发下一次 PLAYBACK_ERROR 刷新
+        advanceTimeBy(11_000L)
+        vm.onRetryPressed()
+        runCurrent()
+        player.emitErrorForLatest(PlayerErrorType.NETWORK, "HTTP_503")
+        runCurrent()
+        assertEquals(
+            "超过 retryMs 节流窗口后允许再次触发 PLAYBACK_ERROR 刷新",
+            2,
+            recordedTriggers.count { it == RefreshTrigger.PLAYBACK_ERROR },
+        )
+    }
+
+    @Test
+    fun `休眠期后台刷新更新当前频道线路时不提前出声，唤醒后直接使用最新线路起播`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = FileConfigCacheStore(tempFolder.newFolder("vm-paused-update-line"), ioDispatcher = dispatcher)
+        store.saveNewCurrent(
+            CachedConfigRecord(
+                config = sampleConfig(revision = 1, defaultChannelId = "cctv1"),
+                etag = "\"rev-1\"",
+                updatedAtMs = 1_000L,
+            ),
+        )
+
+        val responses = ArrayDeque<FetchResult>()
+        responses.addLast(FetchResult.NotModified)
+        responses.addLast(
+            FetchResult.Success(
+                config = RemoteConfig(
+                    schemaVersion = 1,
+                    revision = 2,
+                    defaultChannelId = "cctv1",
+                    channels = listOf(
+                        Channel(
+                            id = "cctv1",
+                            number = 1,
+                            name = "综合频道升级版",
+                            group = "央视",
+                            lines = listOf(
+                                PlaybackLine(id = "l1-updated", url = "https://demo.invalid/cctv1-updated.m3u8", priority = 1),
+                            ),
+                        ),
+                    ),
+                ),
+                rawJson = "{}",
+                etag = "\"rev-2\"",
+            ),
+        )
+
+        val repo = CachedConfigRepository(
+            endpointProvider = DefaultConfigEndpointProvider(overrideUrl = "https://demo.invalid/config.json"),
+            fetcher = object : RemoteConfigFetcher {
+                override suspend fun fetch(url: String, etag: String?): FetchResult = responses.removeFirst()
+            },
+            cacheStore = store,
+            backgroundScope = backgroundScope,
+        )
+        val player = FakeLivePlayer()
+        val vm = LiveViewModel(repo, LivePlaybackCoordinator(player, backgroundScope), backgroundScope)
+
+        vm.start()
+        runCurrent()
+        player.emitPlayingForLatest()
+        runCurrent()
+        assertEquals(1, player.playedRequests.size)
+
+        // 进入休眠/后台停播
+        vm.onHostStop()
+        runCurrent()
+        assertTrue(vm.uiState.value.playbackState is LivePlaybackState.PausedForLifecycle)
+
+        // 休眠期间后台刷新了 cctv1 线路 -> 绝不提前起播出声
+        repo.refreshNow(RefreshTrigger.BACKGROUND)
+        runCurrent()
+        assertEquals("休眠期刷新不得提前起播", 1, player.playedRequests.size)
+        val pausedState = vm.uiState.value.playbackState as LivePlaybackState.PausedForLifecycle
+        assertEquals("l1-updated", pausedState.channel.lines.single().id)
+
+        // 唤醒恢复前台 -> 应直接使用最新线路 l1-updated 起播
+        vm.onHostStart()
+        runCurrent()
+        assertEquals(2, player.playedRequests.size)
+        assertEquals("cctv1", player.playedRequests.last().channelId)
+        assertEquals("l1-updated", player.playedRequests.last().lineId)
+        assertEquals("https://demo.invalid/cctv1-updated.m3u8", player.playedRequests.last().url)
+    }
+
+    @Test
+    fun `休眠期后台刷新删除暂停前频道时不提前出声，唤醒后直接播放新配置默认频道`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = FileConfigCacheStore(tempFolder.newFolder("vm-paused-remove-channel"), ioDispatcher = dispatcher)
+        store.saveNewCurrent(
+            CachedConfigRecord(
+                config = sampleConfig(revision = 1, defaultChannelId = "cctv1"),
+                etag = "\"rev-1\"",
+                updatedAtMs = 1_000L,
+            ),
+        )
+
+        val responses = ArrayDeque<FetchResult>()
+        responses.addLast(FetchResult.NotModified)
+        responses.addLast(
+            FetchResult.Success(
+                config = RemoteConfig(
+                    schemaVersion = 1,
+                    revision = 2,
+                    defaultChannelId = "nature",
+                    channels = listOf(
+                        Channel(
+                            id = "nature",
+                            number = 2,
+                            name = "自然频道",
+                            group = "纪录",
+                            lines = listOf(
+                                PlaybackLine(id = "l2-new", url = "https://demo.invalid/nature-v2.m3u8", priority = 1),
+                            ),
+                        ),
+                    ),
+                ),
+                rawJson = "{}",
+                etag = "\"rev-2\"",
+            ),
+        )
+
+        val repo = CachedConfigRepository(
+            endpointProvider = DefaultConfigEndpointProvider(overrideUrl = "https://demo.invalid/config.json"),
+            fetcher = object : RemoteConfigFetcher {
+                override suspend fun fetch(url: String, etag: String?): FetchResult = responses.removeFirst()
+            },
+            cacheStore = store,
+            backgroundScope = backgroundScope,
+        )
+        val player = FakeLivePlayer()
+        val vm = LiveViewModel(repo, LivePlaybackCoordinator(player, backgroundScope), backgroundScope)
+
+        vm.start()
+        runCurrent()
+        player.emitPlayingForLatest()
+        runCurrent()
+        assertEquals("cctv1", player.playedRequests.single().channelId)
+
+        // 进入休眠
+        vm.onHostStop()
+        runCurrent()
+        assertTrue(vm.uiState.value.playbackState is LivePlaybackState.PausedForLifecycle)
+
+        // 休眠期间后台刷新删除了 cctv1，默认频道为 nature -> 绝不提前起播
+        repo.refreshNow(RefreshTrigger.BACKGROUND)
+        runCurrent()
+        assertEquals("休眠期刷新不得提前起播", 1, player.playedRequests.size)
+        val pausedState = vm.uiState.value.playbackState as LivePlaybackState.PausedForLifecycle
+        assertEquals("nature", pausedState.channel.id)
+
+        // 唤醒恢复前台 -> 应直接播放新默认频道 nature 而非已删频道 cctv1
+        vm.onHostStart()
+        runCurrent()
+        assertEquals(2, player.playedRequests.size)
+        assertEquals("nature", player.playedRequests.last().channelId)
+        assertEquals("l2-new", player.playedRequests.last().lineId)
+    }
+
+    private fun sampleConfig(
+        revision: Int,
+        defaultChannelId: String,
+        retryMs: Long = PlaybackPolicy.DEFAULT_RETRY_MS,
+    ): RemoteConfig = RemoteConfig(
         schemaVersion = 1,
         revision = revision,
         defaultChannelId = defaultChannelId,
@@ -416,5 +687,6 @@ class LiveViewModelConfigCacheTest {
                 lines = listOf(PlaybackLine(id = "l2", url = "https://demo.invalid/nature.m3u8", priority = 1)),
             ),
         ),
+        playback = PlaybackPolicy(retryMs = retryMs),
     )
 }

@@ -90,7 +90,7 @@ class ChannelInfoBarControllerTest {
 
         assertTrue(controller.isVisible())
         assertEquals(View.VISIBLE, container.visibility)
-        assertEquals("009", container.findViewById<TextView>(R.id.infoBarChannelNumber).text.toString())
+        assertEquals("09", container.findViewById<TextView>(R.id.infoBarChannelNumber).text.toString())
         assertEquals("CCTV-9 纪录", container.findViewById<TextView>(R.id.infoBarChannelName).text.toString())
         assertEquals("纪录", container.findViewById<TextView>(R.id.infoBarChannelGroup).text.toString())
         assertEquals("20:35", container.findViewById<TextView>(R.id.infoBarCurrentTime).text.toString())
@@ -154,7 +154,7 @@ class ChannelInfoBarControllerTest {
         assertEquals(View.GONE, container.findViewById<ImageView>(R.id.infoBarLogoImage).visibility)
         assertEquals(View.VISIBLE, container.findViewById<View>(R.id.infoBarLogoFallback).visibility)
         assertEquals("自然", container.findViewById<TextView>(R.id.infoBarLogoFallbackText).text.toString())
-        assertEquals("001", container.findViewById<TextView>(R.id.infoBarChannelNumber).text.toString())
+        assertEquals("01", container.findViewById<TextView>(R.id.infoBarChannelNumber).text.toString())
         assertEquals("自然", container.findViewById<TextView>(R.id.infoBarChannelName).text.toString())
         assertEquals("09:05", container.findViewById<TextView>(R.id.infoBarCurrentTime).text.toString())
         assertEquals(View.GONE, container.findViewById<View>(R.id.infoBarChannelGroup).visibility)
@@ -242,7 +242,7 @@ class ChannelInfoBarControllerTest {
         // 切至无台标的 ch2：旧请求必须被取消，展示 ch2 的缩写占位
         controller.render(LiveUiState(isLoadingConfig = false, currentChannel = ch2, infoBarVisible = true))
         assertTrue("切换频道时应取消旧台标异步请求", fakeLoader.disposables.first().isDisposed)
-        assertEquals("002", container.findViewById<TextView>(R.id.infoBarChannelNumber).text.toString())
+        assertEquals("02", container.findViewById<TextView>(R.id.infoBarChannelNumber).text.toString())
         assertEquals("东方卫视", container.findViewById<TextView>(R.id.infoBarChannelName).text.toString())
         assertEquals(View.GONE, container.findViewById<ImageView>(R.id.infoBarLogoImage).visibility)
         assertEquals(View.VISIBLE, container.findViewById<View>(R.id.infoBarLogoFallback).visibility)

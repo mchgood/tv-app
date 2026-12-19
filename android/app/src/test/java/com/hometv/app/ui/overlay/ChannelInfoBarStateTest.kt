@@ -19,13 +19,29 @@ class ChannelInfoBarStateTest {
     private val shanghaiZone: TimeZone = TimeZone.getTimeZone("Asia/Shanghai")
 
     @Test
-    fun `补零频道号按至少三位格式化并兼容三位数以上与异常值`() {
-        assertEquals("001", ChannelInfoBarState.formatChannelNumber(1))
-        assertEquals("015", ChannelInfoBarState.formatChannelNumber(15))
+    fun `补零频道号按至少两位格式化并与双栏频道列表、我的收藏完全一致`() {
+        assertEquals("01", ChannelInfoBarState.formatChannelNumber(1))
+        assertEquals("15", ChannelInfoBarState.formatChannelNumber(15))
         assertEquals("108", ChannelInfoBarState.formatChannelNumber(108))
         assertEquals("1024", ChannelInfoBarState.formatChannelNumber(1024))
-        assertEquals("000", ChannelInfoBarState.formatChannelNumber(0))
-        assertEquals("---", ChannelInfoBarState.formatChannelNumber(-3))
+        assertEquals("00", ChannelInfoBarState.formatChannelNumber(0))
+        assertEquals("--", ChannelInfoBarState.formatChannelNumber(-3))
+
+        // 验证三处（信息栏、双栏频道列表、我的收藏）使用同一补零规则
+        val channel = Channel(
+            id = "ch9",
+            number = 9,
+            name = "CCTV-9 纪录",
+            group = "纪录",
+            lines = listOf(PlaybackLine("l1", "https://demo.invalid/ch9.m3u8")),
+        )
+        val infoState = ChannelInfoBarState.from(channel, visible = true, currentTimeMillis = 0L, timeZone = shanghaiZone)
+        val listState = ChannelListModel().open(listOf(channel), playingChannelId = "ch9", favoriteChannelIds = setOf("ch9"))
+        val favState = FavoritesPanelModel().open(listOf(channel), playingChannelId = "ch9", favoriteChannelIds = setOf("ch9"))
+
+        assertEquals("09", infoState.channelNumberText)
+        assertEquals(infoState.channelNumberText, listState.visibleChannels.single().formattedNumber)
+        assertEquals(infoState.channelNumberText, favState.items.single().formattedNumber)
     }
 
     @Test
@@ -76,7 +92,7 @@ class ChannelInfoBarStateTest {
         )
 
         assertTrue(state.isVisible)
-        assertEquals("009", state.channelNumberText)
+        assertEquals("09", state.channelNumberText)
         assertEquals("CCTV-9 纪录", state.channelName)
         assertEquals("纪录", state.channelGroup)
         assertEquals("https://demo.invalid/logos/cctv9.png", state.logoUrl)
@@ -118,7 +134,7 @@ class ChannelInfoBarStateTest {
         )
 
         assertTrue(state.isVisible)
-        assertEquals("001", state.channelNumberText)
+        assertEquals("01", state.channelNumberText)
         assertEquals("自然", state.channelName)
         assertNull(state.channelGroup)
         assertNull(state.logoUrl)

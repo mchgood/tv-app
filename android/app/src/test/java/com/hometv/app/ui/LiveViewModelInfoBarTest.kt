@@ -201,6 +201,7 @@ class LiveViewModelInfoBarTest {
         runCurrent()
         assertTrue(vm.uiState.value.infoBarVisible)
 
+        server.enqueue(MockResponse().setResponseCode(304))
         player.emitErrorForLatest(PlayerErrorType.NETWORK, "HTTP_503")
         runCurrent()
         assertEquals(OverlayLayer.ERROR, vm.uiState.value.activeOverlay)

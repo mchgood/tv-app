@@ -1,5 +1,6 @@
 package com.hometv.app.ui
 
+import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -9,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.hometv.app.BuildConfig
 import com.hometv.app.HomeTvApplication
 import com.hometv.app.R
 import com.hometv.app.config.CachedConfigRepository
@@ -116,7 +118,6 @@ class MainActivity : AppCompatActivity() {
             onItemSelected = { item ->
                 viewModel.onMainMenuItemSelected(
                     item = item,
-                    onOpenFavorites = { viewModel.openFavorites() },
                     onOpenSettings = { viewModel.setOverlay(OverlayLayer.SETTINGS) },
                 )
             },
@@ -463,7 +464,10 @@ class MainActivity : AppCompatActivity() {
                 autoStartEnabled = result.enabled,
             )
             if (result.restrictedBySystem) {
-                viewModel.showToast(getString(R.string.settings_auto_start_restricted_toast))
+                viewModel.showToast(
+                    message = getString(R.string.settings_auto_start_restricted_toast),
+                    autoDismissMs = LiveViewModel.DEFAULT_AUTO_DISMISS_TOAST_MS,
+                )
             }
         }
     }
@@ -487,10 +491,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resolveConfigRepository(container: com.hometv.app.AppContainer): ConfigRepository {
-        val overrideUrl = intent?.getStringExtra(EXTRA_CONFIG_URL)?.trim().orEmpty()
-        if (overrideUrl.isEmpty()) {
-            return container.configRepository
-        }
+        val overrideUrl = extractDebugConfigUrlOverride(intent, BuildConfig.DEBUG)
+            ?: return container.configRepository
         val endpointProvider = DefaultConfigEndpointProvider(overrideUrl = overrideUrl)
         val validator = RemoteConfigValidator()
         return CachedConfigRepository(
@@ -519,8 +521,16 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         /**
-         * 仅用于自动化测试或显式调试启动传入配置入口，禁止在代码内硬编码真实源。
+         * 仅用于 Debug 构建自动化测试或显式调试启动传入配置入口，Release 构建严格忽略，防止被第三方劫持。
          */
         const val EXTRA_CONFIG_URL = "com.hometv.app.EXTRA_CONFIG_URL"
+
+        internal fun extractDebugConfigUrlOverride(
+            intent: Intent?,
+            isDebugBuild: Boolean = BuildConfig.DEBUG,
+        ): String? {
+            if (!isDebugBuild) return null
+            return intent?.getStringExtra(EXTRA_CONFIG_URL)?.trim()?.takeIf { it.isNotEmpty() }
+        }
     }
 }

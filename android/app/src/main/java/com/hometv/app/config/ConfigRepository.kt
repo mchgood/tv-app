@@ -54,10 +54,10 @@ interface ConfigRepository {
 }
 
 /**
- * 票据 01 最小在线配置仓库实现：
- * - 冷启动拉取公开静态 JSON，无需登录、激活或管理 API；
- * - 校验失败或网络错误时不覆盖已就绪的有效配置；
- * - 保留内存内上一有效版本以兼容 rollbackToPrevious() 契约（磁盘双版本由票据 05 增强）。
+ * 轻量纯在线远端配置仓库实现（生产环境由 [CachedConfigRepository] 承接双版本持久化缓存）：
+ * - 定位：供无磁盘持久化需求的轻量测试与单测基线使用，验证最小在线拉取与内存回退契约；
+ * - 冷启动拉取公开静态配置，无需登录、激活或管理 API；
+ * - 校验失败或网络错误时不覆盖已就绪的有效配置，并保留内存内上一有效版本以兼容 rollbackToPrevious()。
  */
 class OnlineConfigRepository(
     private val endpointProvider: ConfigEndpointProvider,

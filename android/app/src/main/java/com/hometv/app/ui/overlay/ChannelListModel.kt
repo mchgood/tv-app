@@ -358,6 +358,6 @@ class ChannelListModel {
         const val TITLE_ALL = "全部频道"
 
         fun formatChannelNumber(number: Int): String =
-            number.coerceAtLeast(0).toString().padStart(2, '0')
+            ChannelNumberFormatter.format(number)
     }
 }

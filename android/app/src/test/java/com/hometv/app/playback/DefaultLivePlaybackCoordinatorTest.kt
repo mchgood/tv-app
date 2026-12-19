@@ -136,6 +136,60 @@ class DefaultLivePlaybackCoordinatorTest {
     }
 
     @Test
+    fun `仅触发 Playing 但超过 firstFrameMs 未触发 FirstFrameRendered 时自动切到下一条线路`() = runTest {
+        val player = FakeLivePlayer()
+        val store = InMemoryLineHistoryStore(failureCooldownMs = 120_000L, clock = { currentTime })
+        val coordinator = DefaultLivePlaybackCoordinator(
+            player = player,
+            scope = backgroundScope,
+            lineHistoryStore = store,
+            clock = { currentTime },
+        )
+
+        coordinator.playChannel(multiLineChannel, PlaybackPolicy(firstFrameMs = 5_000L))
+        runCurrent()
+        val req1 = player.playedRequests.last().requestId
+        assertEquals("l1", player.playedRequests.last().lineId)
+
+        // 模拟仅音频起播/缓冲就绪但视频解码卡死黑屏：只发出 Playing 而无 FirstFrameRendered
+        advanceTimeBy(1_000L)
+        player.emit(PlayerEvent.Playing(req1))
+        runCurrent()
+        assertEquals(LivePlaybackState.Connecting(multiLineChannel, "l1"), coordinator.playbackState.value)
+        assertEquals(null, store.getLastSuccessLineId(multiLineChannel.id))
+
+        // 继续推进到 4999ms 仍等待首帧；满 5000ms 未出首帧必须自动切至下一条线路 l2
+        advanceTimeBy(3_999L)
+        runCurrent()
+        assertEquals(1, player.playedRequests.size)
+
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(2, player.playedRequests.size)
+        assertEquals("l2", player.playedRequests.last().lineId)
+        assertEquals(LivePlaybackState.SwitchingLine(multiLineChannel, "l2"), coordinator.playbackState.value)
+        assertTrue(store.isRecentlyFailed(multiLineChannel.id, "l1", currentTime))
+
+        // l2 真正渲染首帧后才进入 Playing 并记录为上次成功线路
+        val req2 = player.playedRequests.last().requestId
+        player.emit(PlayerEvent.FirstFrameRendered(req2))
+        runCurrent()
+        assertEquals(LivePlaybackState.Playing(multiLineChannel, "l2"), coordinator.playbackState.value)
+        assertEquals("l2", store.getLastSuccessLineId(multiLineChannel.id))
+
+        // 稳定播放后发生短时卡顿，再收到 Playing 仍应正常取消卡顿计时器
+        player.emit(PlayerEvent.Buffering(req2))
+        runCurrent()
+        advanceTimeBy(3_000L)
+        player.emit(PlayerEvent.Playing(req2))
+        runCurrent()
+        advanceTimeBy(10_000L)
+        runCurrent()
+        assertEquals(2, player.playedRequests.size)
+        assertEquals(LivePlaybackState.Playing(multiLineChannel, "l2"), coordinator.playbackState.value)
+    }
+
+    @Test
     fun `远端配置动态更新 firstFrameMs 阈值后立即对当前等待首帧生效`() = runTest {
         val player = FakeLivePlayer()
         val store = InMemoryLineHistoryStore(clock = { currentTime })

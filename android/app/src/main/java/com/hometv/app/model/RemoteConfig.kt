@@ -27,25 +27,62 @@ data class RemoteConfig(
     fun findDefaultChannel(): Channel? = channels.firstOrNull { it.id == defaultChannelId }
 
     /**
-     * 将频道中相对路径的台标地址，基于当前配置入口 URL 解析为绝对地址。
+     * 将远端配置中所有相对资源路径（台标、线路地址、节目单、点播接口、升级包地址），
+     * 基于配置入口地址解析为绝对地址；绝对协议地址（http/https/rtsp/udp/rtp 等）保持原样不动。
      */
-    fun resolveRelativeResources(configUrl: String): RemoteConfig {
-        val baseUri = runCatching { URI(configUrl) }.getOrNull() ?: return this
+    fun resolveRelativeAssets(baseUrl: String): RemoteConfig {
+        val baseUri = runCatching { URI(baseUrl) }.getOrNull() ?: return this
         val resolvedChannels = channels.map { channel ->
-            val rawLogo = channel.logo?.trim().orEmpty()
-            val resolvedLogo = when {
-                rawLogo.isEmpty() -> null
-                rawLogo.startsWith("http://", ignoreCase = true) ||
-                    rawLogo.startsWith("https://", ignoreCase = true) -> rawLogo
-                else -> runCatching { baseUri.resolve(rawLogo).toString() }.getOrDefault(rawLogo)
+            val resolvedLogo = resolveOptionalRelativeUrl(baseUri, channel.logo)
+            val resolvedLines = channel.lines.map { line ->
+                line.copy(url = resolveRelativeUrl(baseUri, line.url))
             }
-            channel.copy(logo = resolvedLogo)
+            channel.copy(
+                logo = resolvedLogo,
+                lines = resolvedLines,
+            )
         }
-        return copy(channels = resolvedChannels)
+        val resolvedEpg = resolveOptionalRelativeUrl(baseUri, epg)
+        val resolvedCatalogs = catalogs.map { catalog ->
+            catalog.copy(endpoint = resolveRelativeUrl(baseUri, catalog.endpoint))
+        }
+        val resolvedUpdate = update?.let { info ->
+            if (info.apk.isBlank()) {
+                info
+            } else {
+                info.copy(apk = resolveRelativeUrl(baseUri, info.apk))
+            }
+        }
+        return copy(
+            channels = resolvedChannels,
+            epg = resolvedEpg,
+            catalogs = resolvedCatalogs,
+            update = resolvedUpdate,
+        )
     }
+
+    /**
+     * 兼容既有调用方的别名，等价于 [resolveRelativeAssets]。
+     */
+    fun resolveRelativeResources(configUrl: String): RemoteConfig = resolveRelativeAssets(configUrl)
 
     companion object {
         const val SUPPORTED_SCHEMA_VERSION = 1
+
+        private val ABSOLUTE_SCHEME_REGEX = Regex("^[A-Za-z][A-Za-z0-9+.-]*://.*")
+
+        private fun resolveOptionalRelativeUrl(baseUri: URI, raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            return resolveRelativeUrl(baseUri, trimmed)
+        }
+
+        private fun resolveRelativeUrl(baseUri: URI, raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return trimmed
+            if (ABSOLUTE_SCHEME_REGEX.matches(trimmed)) return trimmed
+            return runCatching { baseUri.resolve(trimmed).toString() }.getOrDefault(trimmed)
+        }
     }
 }
 

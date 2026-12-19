@@ -1,18 +1,11 @@
 package com.hometv.app.ui.overlay
 
-import android.content.res.ColorStateList
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.TextView
-import androidx.core.content.ContextCompat
-import androidx.core.widget.ImageViewCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import com.hometv.app.R
 import com.hometv.app.databinding.OverlayFavoritesBinding
 import com.hometv.app.model.Channel
 import com.hometv.app.ui.LiveUiState
@@ -37,7 +30,7 @@ class FavoritesOverlayController(
     private val model: FavoritesPanelModel = FavoritesPanelModel(),
 ) {
     private val binding: OverlayFavoritesBinding
-    private val adapter: FavoritesAdapter
+    private val adapter: ChannelRowAdapter
     private val centerKeyDetector = CenterKeyLongPressDetector(scope = scope)
 
     private var visible: Boolean = false
@@ -49,7 +42,7 @@ class FavoritesOverlayController(
         binding.favoritesPanel.setOnClickListener { /* 点击面板内部不透传关闭 */ }
         binding.favoritesBrowseAllButton.setOnClickListener { onOpenAllChannels() }
 
-        adapter = FavoritesAdapter(
+        adapter = ChannelRowAdapter(
             onChannelClick = { position ->
                 handleConfirmResult(model.selectChannelAt(position))
             },
@@ -202,67 +195,5 @@ class FavoritesOverlayController(
             }
         }
         return false
-    }
-
-    private class FavoritesAdapter(
-        private val onChannelClick: (Int) -> Unit,
-    ) : RecyclerView.Adapter<FavoritesAdapter.ViewHolder>() {
-
-        private var items: List<ChannelRowItem> = emptyList()
-
-        fun submit(newItems: List<ChannelRowItem>) {
-            items = newItems
-            notifyDataSetChanged()
-        }
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-            val view = LayoutInflater.from(parent.context)
-                .inflate(R.layout.item_channel_row, parent, false)
-            return ViewHolder(view)
-        }
-
-        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-            val item = items[position]
-            val context = holder.itemView.context
-            holder.numberView.text = item.formattedNumber
-            holder.nameView.text = item.channel.name
-            holder.itemView.isSelected = item.isFocused
-            // 滚动列表聚焦不缩放防抖动
-            holder.itemView.scaleX = 1f
-            holder.itemView.scaleY = 1f
-
-            val primaryColor = ContextCompat.getColor(context, R.color.text_primary)
-            val secondaryColor = ContextCompat.getColor(context, R.color.text_secondary)
-            val activeColor = ContextCompat.getColor(context, R.color.accent_active)
-
-            holder.numberView.setTextColor(if (item.isFocused) primaryColor else secondaryColor)
-            holder.nameView.setTextColor(
-                when {
-                    item.isFocused -> primaryColor
-                    item.isPlaying -> activeColor
-                    else -> primaryColor
-                },
-            )
-
-            holder.playingIcon.visibility = if (item.isPlaying) View.VISIBLE else View.GONE
-            ImageViewCompat.setImageTintList(
-                holder.playingIcon,
-                ColorStateList.valueOf(if (item.isFocused) primaryColor else activeColor),
-            )
-
-            holder.favoriteBadge.visibility = if (item.isFavorite) View.VISIBLE else View.GONE
-            holder.favoriteBadge.setTextColor(if (item.isFocused) primaryColor else activeColor)
-
-            holder.itemView.setOnClickListener { onChannelClick(position) }
-        }
-
-        override fun getItemCount(): Int = items.size
-
-        class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
-            val numberView: TextView = view.findViewById(R.id.channelNumber)
-            val nameView: TextView = view.findViewById(R.id.channelName)
-            val playingIcon: ImageView = view.findViewById(R.id.channelPlayingIcon)
-            val favoriteBadge: TextView = view.findViewById(R.id.channelFavoriteBadge)
-        }
     }
 }
