@@ -116,6 +116,18 @@ class ExoLivePlayer(
             player.setMediaSource(mediaSource)
             player.playWhenReady = true
             player.prepare()
+        } catch (ex: UnsupportedMediaSourceException) {
+            val mappedType = when (ex.reason) {
+                MediaSourceFailureReason.MULTICAST_UNAVAILABLE,
+                MediaSourceFailureReason.RTSP_INIT_FAILED -> PlayerErrorType.NETWORK
+                MediaSourceFailureReason.INVALID_URL,
+                MediaSourceFailureReason.UNSUPPORTED_PROTOCOL -> PlayerErrorType.SOURCE
+            }
+            _events.value = PlayerEvent.Error(
+                requestId = request.requestId,
+                errorType = mappedType,
+                safeCode = ex.safeCode,
+            )
         } catch (_: Throwable) {
             _events.value = PlayerEvent.Error(
                 requestId = request.requestId,

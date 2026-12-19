@@ -43,7 +43,7 @@
   export ANDROID_HOME="$HOME/Library/Android/sdk"
   cd android && ./gradlew testDebugUnitTest assembleDebug --max-workers=1
   ```
-- **实测结果**：8 个测试类、共 **40 项**单元测试全部通过（0 失败、0 跳过），`assembleDebug` 编译通过：
+- **实测结果**：合并最新 `feat/p2-live-core` 后全量回归 19 个测试类、共 **81 项**单元测试全部通过（0 失败、0 跳过），`assembleDebug` 编译通过：
   - `LineHistoryStoreTest`（2/2 通过）：验证 `InMemoryLineHistoryStore` 失败冷却与过期解除、成功清除失败；验证 `DataStoreLineHistoryStore` 跨实例重启持久保留各频道上次成功线路，且失败冷却仅驻留内存。
   - `LineOrderResolverTest`（5/5 通过）：验证无历史按 `priority` 升序、本机上次成功线路优先、近期失败线路临时降级（含上次成功线路降级与冷却过期恢复）、全部线路均近期失败时仍保留完整列表参与重试、已删除历史线路 ID 安全忽略。
   - `DefaultLivePlaybackCoordinatorTest`（10/10 通过）：
@@ -59,7 +59,7 @@
     - 异步读取线路历史尚未返回期间快速换台，旧频道历史返回后被 `sessionToken` 拦截绝不抢播。
   - `LiveViewModelTest`（6/6 通过）：含新增验证远端配置刷新同步 `PlaybackPolicy` 立即生效且不打断稳定播放、全线路失败准确文案与上下换台脱离故障台且旧台低频重试不抢播。
   - `MainActivityLaunchTest`（4/4 通过，Robolectric SDK 23）：含新增验证默认 `AppContainer` 注入 `DataStoreLineHistoryStore`、全线路失败浮层支持遥控器下键换台脱离故障台并恢复播放。
-  - 既有测试保持全部通过：`LivePlaybackCoordinatorTest`（5/5）、`OkHttpRemoteConfigFetcherTest`（4/4）、`OnlineConfigRepositoryTest`（4/4）。
+  - 其余回归套件全部通过：`LivePlaybackCoordinatorTest`（5/5）、`OkHttpRemoteConfigFetcherTest`（4/4）、`OnlineConfigRepositoryTest`（4/4）、票据 02 换台记忆测试套件（21/21）、票据 07 多协议多格式测试套件（20/20）。
 
 ### 2. 真实网络测试
 

@@ -32,6 +32,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.Duration
 
 /**
  * Android 6.0 (API 23) 兼容、桌面标识、TV Leanback 入口与 MainActivity 启动展示接缝测试。
@@ -184,12 +185,12 @@ class MainActivityLaunchTest {
         val errorRoot = activity.findViewById<View>(R.id.errorOverlayRoot)
         assertEquals(View.VISIBLE, errorRoot.visibility)
 
-        // 按下键脱离故障台切至下一台 nature
+        // 按下键脱离故障台切至下一台 nature（推进防抖窗口等待换台生效）
         val handled = activity.dispatchKeyEvent(
             android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN),
         )
         assertTrue("故障弹窗状态下下键应触发切台", handled)
-        shadowOf(activity.mainLooper).idle()
+        shadowOf(activity.mainLooper).idleFor(Duration.ofMillis(LiveViewModel.DEFAULT_SWITCH_DEBOUNCE_MS + 50L))
 
         assertEquals("nature", fakePlayer.playedRequests.last().channelId)
         fakePlayer.emitPlayingForLatest()

@@ -252,8 +252,9 @@ class LiveViewModelTest {
         assertEquals("cctv1", err.channel.id)
         assertEquals("当前频道暂时无法播放。按确定键重试，按上下键切换频道", err.message)
 
-        // 故障状态下按下键换至下一台 nature 并恢复播放
+        // 故障状态下按下键换至下一台 nature 并恢复播放（经过换台防抖窗口后正式起播）
         vm.switchToNextChannel()
+        advanceTimeBy(LiveViewModel.DEFAULT_SWITCH_DEBOUNCE_MS)
         runCurrent()
         assertEquals("nature", player.playedRequests.last().channelId)
         player.emitPlayingForLatest()
