@@ -50,7 +50,6 @@ class MoviePlayerActivity : ComponentActivity() {
     private lateinit var surface: PlayerView
     private var player: Player? = null
     private var position: Long = 0L
-    private var pendingInitialSeekMs: Long = -1L
     private var activeMovieMetadata: Movie? = null
     private var activeMovieWorkId: String? = null
     private var watchHistoryRecorder: WatchHistoryRecorder? = null
@@ -96,7 +95,6 @@ class MoviePlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         position = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L).coerceAtLeast(0L)
-        pendingInitialSeekMs = if (position > 0L) position else -1L
         initSeriesControllerFromIntent()
         if (!isSeriesMode) {
             initMovieMetadataFromIntent()
@@ -144,18 +142,16 @@ class MoviePlayerActivity : ComponentActivity() {
         surface.setCustomErrorMessage(null)
 
         attachWatchHistoryRecorder()
-        if (isSeriesMode) {
-            bindSeriesPlayer(activePlayer)
-        } else {
-            bindMoviePlayer(activePlayer)
-        }
+        if (isSeriesMode) showControls(autoHide = !userPaused)
+        startContent()
     }
 
     override fun onStop() {
         hideControlsJob?.cancel()
         hideNoticeJob?.cancel()
         progressReportJob?.cancel()
-        val currentPos = player?.currentPosition?.coerceAtLeast(0L) ?: position
+        val currentPos = savedPosition()
+        cancelContent()
         val currentDuration = player?.duration?.coerceAtLeast(0L) ?: 0L
         position = currentPos
         val controller = _seriesController
@@ -182,6 +178,11 @@ class MoviePlayerActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+            (event.keyCode == KeyEvent.KEYCODE_INFO || (failed && event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER))) {
+            chooseLine()
+            return true
+        }
         if (!isSeriesMode) {
             return super.dispatchKeyEvent(event)
         }
@@ -277,7 +278,6 @@ class MoviePlayerActivity : ComponentActivity() {
         )
         val startPos = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L).coerceAtLeast(0L)
         position = startPos
-        pendingInitialSeekMs = if (startPos > 0L) startPos else -1L
         _seriesController = SeriesPlaybackController(
             series = series,
             initialSeasonNumber = seasonNum,
@@ -296,6 +296,7 @@ class MoviePlayerActivity : ComponentActivity() {
             actors = intent.getStringExtra(EXTRA_MOVIE_ACTORS).orEmpty(),
             summary = intent.getStringExtra(EXTRA_MOVIE_SUMMARY).orEmpty(),
             url = url,
+            lines = intent.getStringExtra("movieLines")?.let { seriesJson.decodeFromString<List<VodCandidateLine>>(it) }.orEmpty(),
             year = yearExtra.takeIf { it in 1900..2100 },
         )
         activeMovieMetadata = movie
@@ -325,197 +326,167 @@ class MoviePlayerActivity : ComponentActivity() {
         watchHistoryRecorder = null
     }
 
-    private fun bindMoviePlayer(activePlayer: Player) {
-        activePlayer.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                surface.setCustomErrorMessage("影片暂时无法播放，请按返回键重新选择")
-            }
+    private var listener: Player.Listener? = null
+    private var failed = false
+    private var ready = false
+    private var lineDialog: android.app.AlertDialog? = null
+    private val routing by lazy { VodFailoverCoordinator(lifecycleScope, onLoadLine = ::loadAttempt) }
+    private var failureJob: Job? = null
 
-            override fun onPlaybackStateChanged(state: Int) {
-                when (state) {
-                    Player.STATE_READY -> {
-                        val seekTarget = pendingInitialSeekMs
-                        if (seekTarget > 0L) {
-                            pendingInitialSeekMs = -1L
-                            activePlayer.seekTo(seekTarget)
-                        }
-                        val pos = activePlayer.currentPosition.coerceAtLeast(0L)
-                        val dur = activePlayer.duration.coerceAtLeast(0L)
-                        position = pos
-                        activeMovieMetadata?.let { movie ->
-                            watchHistoryRecorder?.recordMovieProgress(
-                                movie = movie,
-                                workId = activeMovieWorkId ?: VodWorkId.forMovie(movie),
-                                positionMs = pos,
-                                durationMs = dur,
-                                force = true,
-                            )
-                        }
-                    }
-                    Player.STATE_ENDED -> {
-                        val dur = activePlayer.duration.coerceAtLeast(0L)
-                        val pos = if (dur > 0L) dur else activePlayer.currentPosition.coerceAtLeast(0L)
-                        position = pos
-                        activeMovieMetadata?.let { movie ->
-                            watchHistoryRecorder?.recordMovieProgress(
-                                movie = movie,
-                                workId = activeMovieWorkId ?: VodWorkId.forMovie(movie),
-                                positionMs = pos,
-                                durationMs = dur,
-                                force = true,
-                                blocking = true,
-                            )
-                        }
-                        finish()
-                    }
-                    else -> Unit
-                }
-            }
+    private fun savedPosition(): Long = if (ready && !failed) player?.currentPosition?.coerceAtLeast(0L) ?: position else position
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!isPlaying && activePlayer.playbackState == Player.STATE_READY) {
-                    val pos = activePlayer.currentPosition.coerceAtLeast(0L)
-                    val dur = activePlayer.duration.coerceAtLeast(0L)
-                    position = pos
-                    activeMovieMetadata?.let { movie ->
-                        watchHistoryRecorder?.recordMovieProgress(
-                            movie = movie,
-                            workId = activeMovieWorkId ?: VodWorkId.forMovie(movie),
-                            positionMs = pos,
-                            durationMs = dur,
-                            force = true,
-                        )
-                    }
-                }
-            }
-        })
-        try {
-            activePlayer.setMediaItem(
-                MediaItem.fromUri(requireNotNull(intent.getStringExtra("url"))),
-                position,
-            )
-            activePlayer.prepare()
-            activePlayer.play()
-            startMovieProgressReporter()
-        } catch (_: IllegalStateException) {
-            // 未打包的媒体协议可能在创建播放源时同步失败。
-            surface.setCustomErrorMessage("无法播放此格式，请按返回键重新选择")
-        }
-    }
-
-    private fun startMovieProgressReporter() {
-        val movie = activeMovieMetadata ?: return
-        val workId = activeMovieWorkId ?: VodWorkId.forMovie(movie)
+    private fun cancelContent() {
+        listener?.let { player?.removeListener(it) }
+        listener = null
+        routing.cancelSession()
+        lineDialog?.dismiss()
+        failureJob?.cancel()
         progressReportJob?.cancel()
-        progressReportJob = lifecycleScope.launch {
-            while (isActive) {
-                delay(1_000L)
-                val activePlayer = player ?: continue
-                if (activePlayer.isPlaying) {
-                    val pos = activePlayer.currentPosition.coerceAtLeast(0L)
-                    val dur = activePlayer.duration.coerceAtLeast(0L)
-                    position = pos
-                    watchHistoryRecorder?.recordMovieProgress(
-                        movie = movie,
-                        workId = workId,
-                        positionMs = pos,
-                        durationMs = dur,
-                        force = false,
-                    )
-                }
-            }
-        }
+        ready = false
     }
 
-    private fun bindSeriesPlayer(activePlayer: Player) {
-        val controller = _seriesController ?: return
-        activePlayer.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                val safeMsg = "当前剧集暂时无法播放，请换一集或按返回键重新选择"
-                controller.onError(safeMsg)
-                surface.setCustomErrorMessage(safeMsg)
-                showNotice(safeMsg, autoHideMs = null)
-                showControls(autoHide = false)
-            }
-
-            override fun onPlaybackStateChanged(state: Int) {
-                when (state) {
-                    Player.STATE_BUFFERING -> {
-                        controller.onLoading()
-                        renderHeader(controller.currentSnapshot)
-                    }
-                    Player.STATE_READY -> {
-                        val seekTarget = pendingInitialSeekMs
-                        if (seekTarget > 0L) {
-                            pendingInitialSeekMs = -1L
-                            activePlayer.seekTo(seekTarget)
-                        }
-                        val pos = activePlayer.currentPosition.coerceAtLeast(0L)
-                        val dur = activePlayer.duration.coerceAtLeast(0L)
-                        position = pos
-                        controller.onProgress(pos, dur)
-                        if (activePlayer.playWhenReady) {
-                            userPaused = false
-                            controller.onPlaying()
-                        } else {
-                            userPaused = true
-                            controller.onPaused()
-                        }
-                        renderHeader(controller.currentSnapshot)
-                        renderPlayPauseButton()
-                    }
-                    Player.STATE_ENDED -> handleSeriesPlaybackEnded()
-                    else -> Unit
-                }
-            }
-
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (controller.currentSnapshot.phase == VodPlaybackPhase.SERIES_COMPLETED) return
-                if (isPlaying) {
-                    userPaused = false
-                    controller.onPlaying()
-                } else if (activePlayer.playbackState == Player.STATE_READY) {
-                    userPaused = true
-                    controller.onPaused()
-                }
-                renderHeader(controller.currentSnapshot)
-                renderPlayPauseButton()
-            }
-        })
-
-        loadCurrentEpisode(startPositionMs = position, autoPlay = !userPaused)
-        showControls(autoHide = true)
-        startProgressReporter()
+    private fun chooseLine() {
+        val options = routing.manualLineOptions()
+        if (options.isEmpty()) return
+        lineDialog = android.app.AlertDialog.Builder(this).setTitle("选择线路")
+            .setItems(options.map { it.line.displayName }.toTypedArray()) { _, i ->
+                routing.selectLineManually(i, savedPosition())
+            }.setNegativeButton("返回", null).show()
     }
 
     private fun loadCurrentEpisode(startPositionMs: Long, autoPlay: Boolean) {
-        val controller = _seriesController ?: return
-        val activePlayer = player ?: return
-        val snapshot = controller.currentSnapshot
-        position = startPositionMs.coerceAtLeast(0L)
-        pendingInitialSeekMs = if (position > 0L) position else -1L
-        surface.setCustomErrorMessage(null)
+        position = startPositionMs
+        userPaused = !autoPlay
         hideCompletionOverlay()
-        renderHeader(snapshot)
-        renderControlStates(snapshot)
+        startContent()
+    }
 
-        try {
-            activePlayer.setMediaItem(MediaItem.fromUri(snapshot.activeLine.url), position)
-            activePlayer.prepare()
-            if (autoPlay) {
-                userPaused = false
-                activePlayer.play()
-            } else {
-                userPaused = true
-                activePlayer.pause()
+    private fun startContent() {
+        cancelContent()
+        val snapshot = seriesController?.currentSnapshot
+        val movie = activeMovieMetadata
+        val identity = if (snapshot != null) VodContentIdentity(snapshot.seriesTitle, seriesController?.series?.year,
+            VodMediaKind.SERIES, snapshot.seasonNumber, snapshot.episodeNumber)
+            else VodContentIdentity(movie?.title.orEmpty(), movie?.year, VodMediaKind.MOVIE)
+        val lines = snapshot?.availableLines?.map {
+            VodCandidateLine(it.lineId, it.sourceId, label = it.label, url = it.url, identity = identity)
+        } ?: movie?.lines?.takeIf { it.isNotEmpty() } ?: listOf(VodCandidateLine("default",
+            url = intent.getStringExtra("url") ?: return finish(), identity = identity))
+        val initial = snapshot?.activeLineIndex ?: lines.indexOfFirst { it.url == movie?.url }.coerceAtLeast(0)
+        routing.startSession(identity, lines, initial, position)
+        failureJob = lifecycleScope.launch {
+            routing.state.collect { state ->
+                if (state is VodFailoverState.AllLinesFailed) {
+                    failed = true
+                    position = state.savedPositionMs
+                    listener?.let { player?.removeListener(it) }
+                    listener = null
+                    player?.stop()
+                    val message = "当前线路无法播放，按确定选线或返回退出"
+                    surface.setCustomErrorMessage(message)
+                    seriesController?.onError(message)
+                }
             }
-        } catch (_: IllegalStateException) {
-            val safeMsg = "无法播放此格式，请换一集或按返回键重新选择"
-            controller.onError(safeMsg)
-            surface.setCustomErrorMessage(safeMsg)
-            showNotice(safeMsg, autoHideMs = null)
-            showControls(autoHide = false)
         }
+        progressReportJob = lifecycleScope.launch {
+            while (isActive) {
+                delay(1000)
+                if (ready && !failed && player?.isPlaying == true) report(false)
+            }
+        }
+    }
+
+    private fun report(force: Boolean) {
+        val current = player ?: return
+        position = savedPosition()
+        val duration = current.duration.coerceAtLeast(0L)
+        routing.onProgressUpdated(routing.currentAttemptId, position, duration)
+        seriesController?.onProgress(position, duration)
+        activeMovieMetadata?.let { movie ->
+            watchHistoryRecorder?.recordMovieProgress(movie = movie, workId = activeMovieWorkId ?: VodWorkId.forMovie(movie),
+                positionMs = position, durationMs = duration, force = force)
+        }
+    }
+
+    private fun loadAttempt(command: VodLoadCommand) {
+        val current = player ?: return
+        listener?.let { current.removeListener(it) }
+        val id = command.attemptId
+        ready = false
+        failed = false
+        position = command.resumePositionMs
+        activeMovieMetadata = activeMovieMetadata?.copy(url = command.line.url)
+        surface.setCustomErrorMessage(null)
+        seriesController?.let { controller ->
+            if (controller.currentSnapshot.activeLineIndex != command.lineIndex) controller.selectLine(command.lineIndex, position)
+            renderHeader(controller.currentSnapshot)
+            renderControlStates(controller.currentSnapshot)
+        }
+        val callbacks = object : Player.Listener {
+            fun valid() = listener === this && player === current && routing.currentAttemptId == id && !isFinishing
+            fun fail() {
+                if (!valid()) return
+                val at = savedPosition()
+                ready = false
+                position = at
+                surface.post { if (valid()) routing.onPlaybackError(id, at) }
+            }
+            override fun onPlayerError(error: PlaybackException) = fail()
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!valid()) return
+                userPaused = !playWhenReady
+                if (userPaused) routing.onPlaybackPaused(id, savedPosition()) else {
+                    routing.onPlaybackPlaying(id)
+                    if (current.playbackState == Player.STATE_BUFFERING) routing.onPlaybackBuffering(id, savedPosition())
+                }
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!valid() || !ready || current.playbackState != Player.STATE_READY) return
+                if (isPlaying) {
+                    routing.onPlaybackPlaying(id)
+                    seriesController?.onPlaying()
+                } else if (!current.playWhenReady) {
+                    report(true)
+                    seriesController?.onPaused()
+                }
+                renderPlayPauseButton()
+            }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (!valid()) return
+                when (state) {
+                    Player.STATE_BUFFERING -> {
+                        routing.onPlaybackBuffering(id, savedPosition())
+                        seriesController?.onLoading()
+                    }
+                    Player.STATE_READY -> {
+                        val target = routing.onPlaybackReady(id, current.duration, current !is ExoPlayer || current.isCurrentMediaItemSeekable, current.playWhenReady)
+                        ready = true
+                        if (target != null && target > 0) current.seekTo(target)
+                        report(true)
+                        if (current.playWhenReady) seriesController?.onPlaying() else seriesController?.onPaused()
+                        seriesController?.let { renderHeader(it.currentSnapshot) }
+                        renderPlayPauseButton()
+                    }
+                    Player.STATE_ENDED -> {
+                        cancelContent()
+                        if (isSeriesMode) handleSeriesPlaybackEnded() else {
+                            position = current.duration.takeIf { it > 0 } ?: current.currentPosition
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
+        listener = callbacks
+        current.addListener(callbacks)
+        try {
+            current.setMediaItem(MediaItem.fromUri(command.line.url), position)
+            if (userPaused) {
+                current.pause()
+                routing.onPlaybackPaused(id, position)
+            } else current.play()
+            current.prepare()
+        } catch (_: IllegalStateException) { callbacks.fail() }
     }
 
     private fun handleSeriesPlaybackEnded() {
@@ -548,7 +519,8 @@ class MoviePlayerActivity : ComponentActivity() {
     private fun pausePlayback() {
         val activePlayer = player ?: return
         userPaused = true
-        val pos = activePlayer.currentPosition.coerceAtLeast(0L)
+        val pos = savedPosition()
+        routing.onPlaybackPaused(routing.currentAttemptId, pos)
         val dur = activePlayer.duration.coerceAtLeast(0L)
         position = pos
         activePlayer.pause()
@@ -563,6 +535,7 @@ class MoviePlayerActivity : ComponentActivity() {
         val activePlayer = player ?: return
         userPaused = false
         hideCompletionOverlay()
+        routing.onPlaybackPlaying(routing.currentAttemptId)
         activePlayer.play()
         _seriesController?.onPlaying()
         renderPlayPauseButton()
@@ -592,23 +565,6 @@ class MoviePlayerActivity : ComponentActivity() {
         position = 0L
         showNotice("正在播放 第${prev.episodeNumber}集", autoHideMs = 2_200L)
         loadCurrentEpisode(startPositionMs = 0L, autoPlay = true)
-    }
-
-    private fun startProgressReporter() {
-        progressReportJob?.cancel()
-        progressReportJob = lifecycleScope.launch {
-            while (isActive) {
-                delay(1_000L)
-                val activePlayer = player ?: continue
-                val controller = _seriesController ?: continue
-                if (activePlayer.isPlaying) {
-                    val pos = activePlayer.currentPosition.coerceAtLeast(0L)
-                    val dur = activePlayer.duration.coerceAtLeast(0L)
-                    position = pos
-                    controller.onProgress(pos, dur)
-                }
-            }
-        }
     }
 
     private fun buildSeriesOverlays(root: FrameLayout) {
@@ -1064,6 +1020,7 @@ class MoviePlayerActivity : ComponentActivity() {
             workId: String = VodWorkId.forMovie(movie),
         ): Intent = Intent(context, MoviePlayerActivity::class.java)
             .putExtra("url", movie.url)
+            .putExtra("movieLines", seriesJson.encodeToString(movie.lines))
             .putExtra(EXTRA_MOVIE_WORK_ID, workId)
             .putExtra(EXTRA_MOVIE_TITLE, movie.title)
             .putExtra(EXTRA_MOVIE_YEAR, movie.year ?: -1)
