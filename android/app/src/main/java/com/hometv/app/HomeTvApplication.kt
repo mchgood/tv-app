@@ -1,6 +1,9 @@
 package com.hometv.app
 
 import android.app.Application
+import com.hometv.app.channel.ChannelMemoryStore
+import com.hometv.app.channel.DataStoreChannelMemoryStore
+import com.hometv.app.channel.InMemoryChannelMemoryStore
 import com.hometv.app.config.CachedConfigRepository
 import com.hometv.app.config.ConfigCacheStore
 import com.hometv.app.config.ConfigEndpointProvider
@@ -29,6 +32,7 @@ class AppContainer(
     val configRepository: ConfigRepository,
     val livePlayerFactory: () -> LivePlayer,
     val mediaSourceFactoryProvider: MediaSourceFactoryProvider? = null,
+    val channelMemoryStore: ChannelMemoryStore = InMemoryChannelMemoryStore(),
     val configCacheStore: ConfigCacheStore? = null,
 )
 
@@ -60,12 +64,14 @@ class HomeTvApplication : Application() {
             validator = validator,
         )
         val mediaSourceFactoryProvider = DefaultMediaSourceFactoryProvider(this, okHttp)
+        val channelMemoryStore = DataStoreChannelMemoryStore(this)
         AppContainer(
             okHttpClient = okHttp,
             configEndpointProvider = endpointProvider,
             configRepository = configRepository,
             livePlayerFactory = { ExoLivePlayer(this, mediaSourceFactoryProvider) },
             mediaSourceFactoryProvider = mediaSourceFactoryProvider,
+            channelMemoryStore = channelMemoryStore,
             configCacheStore = cacheStore,
         )
     }
