@@ -3,14 +3,21 @@ package com.hometv.app.ui
 import com.hometv.app.config.DefaultConfigEndpointProvider
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.OnlineConfigRepository
+import com.hometv.app.config.RefreshTrigger
+import com.hometv.app.playback.DefaultLivePlaybackCoordinator
+import com.hometv.app.playback.InMemoryLineHistoryStore
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.playback.LivePlaybackState
 import com.hometv.app.player.FakeLivePlayer
 import com.hometv.app.player.PlayerErrorType
+import com.hometv.app.player.PlayerEvent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okhttp3.OkHttpClient
@@ -156,6 +163,147 @@ class LiveViewModelTest {
         assertNull(vm.uiState.value.errorOverlay)
         assertTrue(vm.uiState.value.playbackState is LivePlaybackState.Playing)
     }
+
+    @Test
+    fun `远端配置刷新更新 PlaybackPolicy 阈值后立即生效且不打断正在稳定播放的频道`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                twoLineConfig(revision = 1, firstFrameMs = 5_000L, stallMs = 8_000L, retryMs = 30_000L),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                twoLineConfig(revision = 2, firstFrameMs = 2_000L, stallMs = 3_000L, retryMs = 10_000L),
+            ),
+        )
+
+        val player = FakeLivePlayer()
+        val store = InMemoryLineHistoryStore(clock = { currentTime })
+        val coordinator = DefaultLivePlaybackCoordinator(
+            player = player,
+            scope = backgroundScope,
+            lineHistoryStore = store,
+            clock = { currentTime },
+        )
+        val repo = OnlineConfigRepository(
+            endpointProvider = DefaultConfigEndpointProvider(overrideUrl = server.url("/config.json").toString()),
+            fetcher = OkHttpRemoteConfigFetcher(OkHttpClient(), ioDispatcher = testDispatcher),
+        )
+        val vm = LiveViewModel(repo, coordinator, backgroundScope)
+
+        vm.start()
+        runCurrent()
+        assertEquals(1, player.playedRequests.size)
+        assertEquals("l1", player.playedRequests.last().lineId)
+        player.emitPlayingForLatest()
+        runCurrent()
+        assertEquals(LivePlaybackState.Playing(vm.uiState.value.currentChannel!!, "l1"), vm.uiState.value.playbackState)
+
+        // 刷新远端配置：策略阈值变更为 stallMs = 3000ms，但不打断正在稳定播放的 l1
+        repo.refreshNow(RefreshTrigger.BACKGROUND)
+        runCurrent()
+        assertEquals(1, player.playedRequests.size)
+        assertEquals(3_000L, vm.uiState.value.config?.playback?.stallMs)
+
+        // 随后发生连续卡顿：应按新阈值 3000ms（而非旧值 8000ms）自动切换到备线 l2
+        val activeReqId = player.playedRequests.last().requestId
+        player.emit(PlayerEvent.Buffering(activeReqId))
+        runCurrent()
+        advanceTimeBy(2_999L)
+        runCurrent()
+        assertEquals(1, player.playedRequests.size)
+
+        advanceTimeBy(1L)
+        runCurrent()
+        assertEquals(2, player.playedRequests.size)
+        assertEquals("l2", player.playedRequests.last().lineId)
+    }
+
+    @Test
+    fun `全线路失败状态下暴露准确文案，支持上下键换台脱离故障台且旧台低频重试不抢播`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                twoLineConfig(revision = 1, firstFrameMs = 5_000L, stallMs = 8_000L, retryMs = 10_000L),
+            ),
+        )
+        val player = FakeLivePlayer()
+        val store = InMemoryLineHistoryStore(clock = { currentTime })
+        val coordinator = DefaultLivePlaybackCoordinator(
+            player = player,
+            scope = backgroundScope,
+            lineHistoryStore = store,
+            clock = { currentTime },
+        )
+        val repo = OnlineConfigRepository(
+            endpointProvider = DefaultConfigEndpointProvider(overrideUrl = server.url("/config.json").toString()),
+            fetcher = OkHttpRemoteConfigFetcher(OkHttpClient(), ioDispatcher = testDispatcher),
+        )
+        val vm = LiveViewModel(repo, coordinator, backgroundScope)
+
+        vm.start()
+        runCurrent()
+        // 默认台 cctv1 两条线路全部失败
+        player.emitErrorForLatest(PlayerErrorType.NETWORK, "ERR_1")
+        runCurrent()
+        player.emitErrorForLatest(PlayerErrorType.NETWORK, "ERR_2")
+        runCurrent()
+
+        val err = vm.uiState.value.errorOverlay as ErrorOverlayState.ChannelPlaybackFailed
+        assertEquals("cctv1", err.channel.id)
+        assertEquals("当前频道暂时无法播放。按确定键重试，按上下键切换频道", err.message)
+
+        // 故障状态下按下键换至下一台 nature 并恢复播放（经过换台防抖窗口后正式起播）
+        vm.switchToNextChannel()
+        advanceTimeBy(LiveViewModel.DEFAULT_SWITCH_DEBOUNCE_MS)
+        runCurrent()
+        assertEquals("nature", player.playedRequests.last().channelId)
+        player.emitPlayingForLatest()
+        runCurrent()
+        assertNull(vm.uiState.value.errorOverlay)
+        assertEquals("nature", vm.uiState.value.currentChannel?.id)
+
+        // 推进超过旧台 10 秒低频重试窗口，旧台绝不抢播
+        val countAfterSwitch = player.playedRequests.size
+        advanceTimeBy(30_000L)
+        runCurrent()
+        assertEquals(countAfterSwitch, player.playedRequests.size)
+        assertEquals("nature", vm.uiState.value.currentChannel?.id)
+    }
+
+    private fun twoLineConfig(
+        revision: Int,
+        firstFrameMs: Long,
+        stallMs: Long,
+        retryMs: Long,
+    ): String = """
+        {
+          "schemaVersion": 1,
+          "revision": $revision,
+          "defaultChannelId": "cctv1",
+          "channels": [
+            {
+              "id": "cctv1",
+              "number": 1,
+              "name": "综合频道",
+              "group": "央视",
+              "lines": [
+                {"id": "l1", "url": "https://demo.invalid/cctv1-1.m3u8", "priority": 1},
+                {"id": "l2", "url": "https://demo.invalid/cctv1-2.m3u8", "priority": 2}
+              ]
+            },
+            {
+              "id": "nature",
+              "number": 2,
+              "name": "自然",
+              "group": "纪录",
+              "lines": [
+                {"id": "n1", "url": "https://demo.invalid/nature.m3u8", "priority": 1}
+              ]
+            }
+          ],
+          "playback": {"firstFrameMs": $firstFrameMs, "stallMs": $stallMs, "retryMs": $retryMs}
+        }
+    """.trimIndent()
 
     private fun twoChannelConfig(defaultChannelId: String): String = """
         {

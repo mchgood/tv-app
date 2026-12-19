@@ -19,6 +19,7 @@ import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.RemoteConfigValidator
 import com.hometv.app.databinding.ActivityMainBinding
 import com.hometv.app.model.Channel
+import com.hometv.app.playback.DefaultLivePlaybackCoordinator
 import com.hometv.app.playback.LivePlaybackCoordinator
 import com.hometv.app.player.LivePlayer
 import com.hometv.app.power.AutoStartManager
@@ -68,9 +69,10 @@ class MainActivity : AppCompatActivity() {
         livePlayer = container.livePlayerFactory()
         livePlayer.attachSurface(binding.playerView)
 
-        playbackCoordinator = LivePlaybackCoordinator(
+        playbackCoordinator = DefaultLivePlaybackCoordinator(
             player = livePlayer,
             scope = lifecycleScope,
+            lineHistoryStore = container.lineHistoryStore,
         )
         viewModel = LiveViewModel(
             configRepository = configRepository,

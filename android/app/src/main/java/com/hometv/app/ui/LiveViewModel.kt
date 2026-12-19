@@ -320,6 +320,7 @@ class LiveViewModel(
 
         if (lastAppliedConfig == newConfig) return
         lastAppliedConfig = newConfig
+        playbackCoordinator.updatePolicy(newConfig.playback)
 
         // 如果当前用户正在等待防抖换台，刷新待选频道元数据但不强行打断
         val pendingSelected = _selectedChannel.value
@@ -397,7 +398,8 @@ class LiveViewModel(
             line.url == currentLine.url && line.headers == currentLine.headers
         }
         if (currentLineStillValid) {
-            // 频道存在且当前播放线路仍然有效，绝不打断稳定直播
+            // 频道存在且当前播放线路仍然有效：更新频道备用线路定义，但绝不打断稳定直播
+            playbackCoordinator.updateChannelDefinition(updatedChannel)
             return
         }
 
@@ -515,7 +517,10 @@ class LiveViewModel(
             )
 
             playbackState is LivePlaybackState.AllLinesFailed && !isPendingSwitch ->
-                ErrorOverlayState.ChannelPlaybackFailed(channel = playbackState.channel)
+                ErrorOverlayState.ChannelPlaybackFailed(
+                    channel = playbackState.channel,
+                    message = playbackState.message,
+                )
 
             else -> null
         }

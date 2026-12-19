@@ -12,6 +12,9 @@ import com.hometv.app.config.DefaultConfigEndpointProvider
 import com.hometv.app.config.FileConfigCacheStore
 import com.hometv.app.config.OkHttpRemoteConfigFetcher
 import com.hometv.app.config.RemoteConfigValidator
+import com.hometv.app.playback.DataStoreLineHistoryStore
+import com.hometv.app.playback.InMemoryLineHistoryStore
+import com.hometv.app.playback.LineHistoryStore
 import com.hometv.app.player.DefaultMediaSourceFactoryProvider
 import com.hometv.app.player.ExoLivePlayer
 import com.hometv.app.player.LivePlayer
@@ -37,6 +40,7 @@ class AppContainer(
     val channelMemoryStore: ChannelMemoryStore = InMemoryChannelMemoryStore(),
     val configCacheStore: ConfigCacheStore? = null,
     val autoStartManager: AutoStartManager? = null,
+    val lineHistoryStore: LineHistoryStore = InMemoryLineHistoryStore(),
 )
 
 class HomeTvApplication : Application() {
@@ -72,6 +76,7 @@ class HomeTvApplication : Application() {
             context = this,
             preferences = DataStoreAutoStartPreferences.create(this),
         )
+        val lineHistoryStore = DataStoreLineHistoryStore(this)
         AppContainer(
             okHttpClient = okHttp,
             configEndpointProvider = endpointProvider,
@@ -81,6 +86,7 @@ class HomeTvApplication : Application() {
             channelMemoryStore = channelMemoryStore,
             configCacheStore = cacheStore,
             autoStartManager = autoStartManager,
+            lineHistoryStore = lineHistoryStore,
         )
     }
 
