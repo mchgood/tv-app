@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { ElButton, ElMessage } from "element-plus";
+import { Refresh } from "@element-plus/icons-vue";
 import { authenticated, request, type AdminOverview } from "./api";
 
 export type OverviewTarget =
@@ -61,12 +62,18 @@ function capacityLabel(
   return "不限上限";
 }
 
-function capacityBadgeClass(
+function capacityPillClass(
   status: AdminOverview["devices"]["capacityStatus"],
 ): string {
-  if (status === "at_limit") return "danger";
-  if (status === "near_limit") return "warn";
-  return "ok";
+  if (status === "at_limit") return "ht-pill-danger";
+  if (status === "near_limit") return "ht-pill-warn";
+  return "ht-pill-ok";
+}
+
+function issuePillClass(level: OverviewIssue["level"]): string {
+  if (level === "danger") return "ht-pill-danger";
+  if (level === "warn") return "ht-pill-warn";
+  return "ht-pill-primary";
 }
 
 const okPercent = computed(() => {
@@ -129,7 +136,9 @@ const issues = computed<OverviewIssue[]>(() => {
       level: isFamilyOnly ? "info" : item.degraded ? "danger" : "warn",
       tag: "播放源",
       title: `${item.channelName} · ${statusText}`,
-      detail: [item.note, item.error].filter(Boolean).join(" · ") || "请检查播放源可用性",
+      detail:
+        [item.note, item.error].filter(Boolean).join(" · ") ||
+        "请检查播放源可用性",
       target: "health",
       actionLabel: "查看线路",
     });
@@ -207,51 +216,54 @@ watch(
 </script>
 
 <template>
-  <section id="section-overview" class="overview-panel">
-    <header class="overview-head">
+  <section id="section-overview" class="ht-page">
+    <header class="ht-page-header">
       <div>
-        <h1>家庭概览</h1>
-        <small>
+        <h1 class="ht-page-title">家庭概览</h1>
+        <p class="ht-page-desc">
           实时汇总设备接入、播放源探测、订阅片库与发布版本（不含观看记录） ·
           更新于 {{ formatTime(state?.generatedAt ?? null) }}
-        </small>
+        </p>
       </div>
-      <div class="head-actions">
-        <el-button :loading="busy" @click="load(true)">刷新概览</el-button>
+      <div class="ht-page-actions">
+        <el-button :icon="Refresh" :loading="busy" @click="load(true)"
+          >刷新概览</el-button
+        >
       </div>
     </header>
 
-    <p v-if="errorMessage && !state" class="overview-error">
+    <p v-if="errorMessage && !state" class="ht-banner ht-banner-danger">
       {{ errorMessage }}
     </p>
 
     <template v-if="state">
-      <p v-if="state.degradedModules.length" class="degraded-banner">
+      <p v-if="state.degradedModules.length" class="ht-banner ht-banner-warn">
         部分模块暂时不可用（{{
           state.degradedModules.join("、")
         }}），已安全降级显示，不影响其他管理操作。
       </p>
 
-      <div class="stat-cards">
+      <!-- 4 格核心 KPI 卡片 -->
+      <div class="kpi-grid">
         <button
           type="button"
-          class="stat-card"
+          class="kpi-card clickable"
           @click="emit('navigate', 'devices')"
         >
-          <div class="card-top">
-            <span class="card-label">家庭设备</span>
+          <div class="kpi-head">
+            <span class="kpi-label">家庭设备</span>
             <span
-              class="pill"
-              :class="capacityBadgeClass(state.devices.capacityStatus)"
+              class="ht-pill"
+              :class="capacityPillClass(state.devices.capacityStatus)"
             >
               {{ capacityLabel(state.devices.capacityStatus) }}
             </span>
           </div>
-          <div class="card-value">
+          <div class="kpi-value">
             <strong>{{ state.devices.enabled }}</strong>
             <span>/ {{ state.devices.total }} 台启用</span>
           </div>
-          <div class="card-meta">
+          <div class="kpi-meta">
             <span>已禁用 {{ state.devices.disabled }} 台</span>
             <span
               >上限
@@ -267,21 +279,21 @@ watch(
 
         <button
           type="button"
-          class="stat-card"
+          class="kpi-card clickable"
           @click="emit('navigate', 'health')"
         >
-          <div class="card-top">
-            <span class="card-label">播放源可用</span>
-            <span class="pill neutral">服务端探测</span>
+          <div class="kpi-head">
+            <span class="kpi-label">播放源可用</span>
+            <span class="ht-pill ht-pill-neutral">服务端探测</span>
           </div>
-          <div class="card-value">
+          <div class="kpi-value">
             <strong>{{ state.sources.okLines }}</strong>
             <span>/ {{ state.sources.totalLines }} 线正常</span>
           </div>
           <div class="meter" aria-hidden="true">
             <div class="meter-fill" :style="{ width: okPercent + '%' }" />
           </div>
-          <div class="card-meta">
+          <div class="kpi-meta">
             <span>{{ state.sources.totalChannels }} 频道</span>
             <span>未检测 {{ state.sources.unknownLines }}</span>
             <span :class="{ 'text-danger': state.sources.failedLines > 0 }"
@@ -294,12 +306,16 @@ watch(
           </div>
         </button>
 
-        <div class="stat-card static-card">
-          <div class="card-top">
-            <span class="card-label">订阅与片库</span>
+        <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">订阅与片库</span>
             <span
-              class="pill"
-              :class="state.subscriptions.failed > 0 ? 'danger' : 'ok'"
+              class="ht-pill"
+              :class="
+                state.subscriptions.failed > 0
+                  ? 'ht-pill-danger'
+                  : 'ht-pill-ok'
+              "
             >
               {{
                 state.subscriptions.failed > 0
@@ -336,12 +352,16 @@ watch(
           </div>
         </div>
 
-        <div class="stat-card static-card">
-          <div class="card-top">
-            <span class="card-label">配置与版本</span>
+        <div class="kpi-card">
+          <div class="kpi-head">
+            <span class="kpi-label">配置与版本</span>
             <span
-              class="pill"
-              :class="state.release.hasUnpublishedChanges ? 'warn' : 'ok'"
+              class="ht-pill"
+              :class="
+                state.release.hasUnpublishedChanges
+                  ? 'ht-pill-warn'
+                  : 'ht-pill-ok'
+              "
             >
               {{
                 state.release.hasUnpublishedChanges ? "有未发布修改" : "已同步"
@@ -353,11 +373,9 @@ watch(
             class="release-link"
             @click="emit('navigate', 'channels')"
           >
-            <div class="card-value">
+            <div class="kpi-value">
               <strong>{{
-                state.release.revision
-                  ? "v" + state.release.revision
-                  : "未发布"
+                state.release.revision ? "v" + state.release.revision : "未发布"
               }}</strong>
               <span
                 >草稿 v{{ state.release.draftVersion }} ·
@@ -367,7 +385,7 @@ watch(
           </button>
           <button
             type="button"
-            class="release-link card-meta release-meta"
+            class="release-link kpi-meta release-meta"
             @click="emit('navigate', 'updates')"
           >
             <span v-if="state.release.appUpdate">
@@ -380,36 +398,43 @@ watch(
         </div>
       </div>
 
-      <nav class="quick-links" aria-label="快捷入口">
-        <el-button size="small" @click="emit('navigate', 'channels')"
-          >直播频道</el-button
-        >
-        <el-button size="small" @click="emit('navigate', 'subscriptions')"
-          >订阅刷新</el-button
-        >
-        <el-button size="small" @click="emit('navigate', 'health')"
-          >播放源检测</el-button
-        >
-        <el-button size="small" @click="emit('navigate', 'catalogs')"
-          >影视源管理</el-button
-        >
-        <el-button size="small" @click="emit('navigate', 'updates')"
-          >应用更新</el-button
-        >
-        <el-button size="small" @click="emit('navigate', 'devices')"
-          >设备管理</el-button
-        >
-      </nav>
+      <!-- 快捷工作入口 -->
+      <div class="ht-card">
+        <div class="ht-card-head">
+          <h2 class="ht-card-title">快捷入口</h2>
+        </div>
+        <nav class="quick-links" aria-label="快捷入口">
+          <el-button @click="emit('navigate', 'channels')">直播频道</el-button>
+          <el-button @click="emit('navigate', 'subscriptions')"
+            >订阅刷新</el-button
+          >
+          <el-button @click="emit('navigate', 'health')">播放源检测</el-button>
+          <el-button @click="emit('navigate', 'catalogs')"
+            >影视源管理</el-button
+          >
+          <el-button @click="emit('navigate', 'updates')">应用更新</el-button>
+          <el-button @click="emit('navigate', 'devices')">设备管理</el-button>
+        </nav>
+      </div>
 
-      <div class="issues-box">
-        <div class="issues-head">
-          <h2>最近异常与待处理摘要</h2>
-          <small>
-            最近探测：{{ formatTime(state.sources.lastCheckedAt) }}
-          </small>
+      <!-- 异常与待办卡片 -->
+      <div class="ht-card">
+        <div class="ht-card-head">
+          <div>
+            <h2 class="ht-card-title">最近异常与待处理摘要</h2>
+            <p class="ht-card-subtitle">
+              最近探测：{{ formatTime(state.sources.lastCheckedAt) }}
+            </p>
+          </div>
+          <span
+            class="ht-pill"
+            :class="issues.length ? 'ht-pill-warn' : 'ht-pill-ok'"
+          >
+            {{ issues.length ? `${issues.length} 项待关注` : "全部正常" }}
+          </span>
         </div>
 
-        <p v-if="!issues.length" class="all-good">
+        <p v-if="!issues.length" class="ht-banner ht-banner-ok">
           当前家庭设备接入、播放源状态、订阅与配置发布均无待处理异常。
         </p>
 
@@ -422,7 +447,9 @@ watch(
           >
             <div class="issue-body">
               <div class="issue-title-row">
-                <span class="pill" :class="item.level">{{ item.tag }}</span>
+                <span class="ht-pill" :class="issuePillClass(item.level)">{{
+                  item.tag
+                }}</span>
                 <strong>{{ item.title }}</strong>
               </div>
               <small class="issue-detail">{{ item.detail }}</small>
@@ -446,297 +473,247 @@ watch(
 </template>
 
 <style scoped>
-.overview-panel {
-  margin-bottom: 24px;
-}
-.overview-head {
-  margin-bottom: 16px;
-}
-.head-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.overview-error {
-  margin: 0;
-  padding: 12px;
-  border-radius: 8px;
-  background: #fdecec;
-  color: #ad2828;
-}
-.degraded-banner {
-  margin: 0 0 14px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #fff3e0;
-  color: #8f4f00;
-  font-size: 13px;
-}
-.stat-cards {
+.kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 14px;
 }
-.stat-card {
+
+.kpi-card {
   width: 100%;
   text-align: left;
   font: inherit;
   color: inherit;
-  background: #f8fafd;
-  border: 1px solid #e5ecf6;
-  border-radius: 12px;
-  padding: 14px;
+  background: var(--ht-surface);
+  border: 1px solid var(--ht-border);
+  border-radius: var(--ht-radius-lg);
+  padding: 18px;
   display: grid;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
-  cursor: pointer;
+  box-shadow: var(--ht-shadow-sm);
   transition:
-    border-color 0.15s ease,
-    background-color 0.15s ease;
+    border-color 0.16s ease,
+    transform 0.16s ease,
+    box-shadow 0.16s ease;
 }
-.stat-card:hover {
-  border-color: #9ab9e4;
-  background: #f2f7fe;
+
+.kpi-card.clickable {
+  cursor: pointer;
 }
-.static-card {
-  cursor: default;
+
+.kpi-card.clickable:hover {
+  border-color: var(--ht-primary-border);
+  transform: translateY(-1px);
+  box-shadow: var(--ht-shadow-md);
 }
-.static-card:hover {
-  border-color: #e5ecf6;
-  background: #f8fafd;
-}
-.card-top {
+
+.kpi-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
 }
-.card-label {
+
+.kpi-label {
   font-size: 13px;
   font-weight: 600;
-  color: #46556e;
+  color: var(--ht-text-secondary);
 }
-.card-value {
+
+.kpi-value {
   display: flex;
   align-items: baseline;
   gap: 6px;
   flex-wrap: wrap;
 }
-.card-value strong {
-  font-size: 24px;
+
+.kpi-value strong {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--ht-text);
+  font-variant-numeric: tabular-nums;
   line-height: 1.15;
-  color: #152238;
 }
-.card-value span {
-  font-size: 12px;
-  color: #627089;
+
+.kpi-value span {
+  font-size: 13px;
+  color: var(--ht-text-muted);
 }
-.card-meta {
+
+.kpi-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: 6px 12px;
   font-size: 12px;
-  color: #5b6982;
-  overflow-wrap: anywhere;
+  color: var(--ht-text-muted);
 }
-.release-meta {
-  color: #364762;
+
+.text-danger {
+  color: var(--ht-danger);
+  font-weight: 600;
 }
+
+.text-warn {
+  color: var(--ht-warn);
+  font-weight: 600;
+}
+
+.meter {
+  height: 6px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #10b981, #2563eb);
+  transition: width 0.25s ease;
+}
+
+.dual-metric {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sub-metric {
+  border: 1px solid var(--ht-border);
+  background: var(--ht-surface-subtle);
+  border-radius: var(--ht-radius-md);
+  padding: 10px 12px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  gap: 2px;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
+}
+
+.sub-metric:hover {
+  border-color: var(--ht-primary-border);
+  background: var(--ht-primary-soft);
+}
+
+.sub-metric small,
+.sub-metric span {
+  font-size: 11.5px;
+  color: var(--ht-text-muted);
+}
+
+.sub-metric strong {
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ht-text);
+}
+
 .release-link {
   border: 0;
   background: transparent;
   padding: 0;
-  margin: 0;
   text-align: left;
   font: inherit;
   color: inherit;
   cursor: pointer;
 }
-.release-link:hover {
-  color: #1f4f94;
+
+.release-link:hover strong {
+  color: var(--ht-primary);
 }
-.meter {
-  height: 6px;
-  border-radius: 999px;
-  background: #e2e8f2;
-  overflow: hidden;
+
+.release-meta {
+  padding-top: 8px;
+  border-top: 1px solid var(--ht-border);
 }
-.meter-fill {
-  height: 100%;
-  background: #178a62;
-  border-radius: 999px;
-  transition: width 0.2s ease;
-}
-.dual-metric {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.sub-metric {
-  border: 1px solid #e1e8f4;
-  border-radius: 8px;
-  background: #ffffff;
-  padding: 8px;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  display: grid;
-  gap: 2px;
-  cursor: pointer;
-  min-width: 0;
-}
-.sub-metric:hover {
-  border-color: #9ab9e4;
-}
-.sub-metric small,
-.sub-metric span {
-  font-size: 11px;
-  color: #627089;
-}
-.sub-metric strong {
-  font-size: 18px;
-  color: #152238;
-}
-.pill {
-  display: inline-block;
-  font-size: 12px;
-  line-height: 1.2;
-  padding: 3px 8px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-.pill.ok {
-  background: #e7f6ee;
-  color: #127251;
-}
-.pill.warn {
-  background: #fff3e0;
-  color: #9a5700;
-}
-.pill.danger {
-  background: #fdecec;
-  color: #ad2828;
-}
-.pill.info,
-.pill.neutral {
-  background: #e8f0fc;
-  color: #1f4f94;
-}
-.text-danger {
-  color: #ad2828;
-  font-weight: 600;
-}
-.text-warn {
-  color: #9a5700;
-  font-weight: 600;
-}
+
 .quick-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 16px 0;
+  gap: 10px;
 }
+
 .quick-links .el-button {
   margin-left: 0;
 }
-.issues-box {
-  border-top: 1px solid #edf0f6;
-  padding-top: 16px;
-}
-.issues-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-.issues-head h2 {
-  margin: 0;
-  font-size: 16px;
-}
-.all-good {
-  margin: 0;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: #ebf8f1;
-  color: #127251;
-  font-size: 14px;
-}
+
 .issue-list {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
+
 .issue-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: #f8fafd;
-  border: 1px solid #e7edf6;
-  min-width: 0;
+  flex-wrap: wrap;
+  padding: 13px 16px;
+  border-radius: var(--ht-radius-md);
+  border: 1px solid var(--ht-border);
+  border-left: 3px solid var(--ht-primary);
+  background: var(--ht-surface-subtle);
 }
+
 .issue-item.danger {
-  border-color: #f6d3d3;
-  background: #fff8f8;
+  border-left-color: var(--ht-danger);
+  background: #fff9f9;
 }
+
 .issue-item.warn {
-  border-color: #f3dfc1;
-  background: #fffbf4;
+  border-left-color: var(--ht-warn);
+  background: #fffdf7;
 }
+
 .issue-body {
   display: grid;
   gap: 4px;
   min-width: 0;
+  flex: 1 1 240px;
 }
+
 .issue-title-row {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
+
 .issue-title-row strong {
   font-size: 14px;
-  color: #182337;
-  overflow-wrap: anywhere;
+  color: var(--ht-text);
 }
+
 .issue-detail {
-  font-size: 12px;
-  color: #5b6982;
+  font-size: 12.5px;
+  color: var(--ht-text-muted);
   overflow-wrap: anywhere;
 }
-.issue-action {
-  flex-shrink: 0;
-}
+
 .probe-note {
-  margin: 12px 0 0;
-  font-size: 12px;
-  color: #627089;
+  margin: 14px 0 0;
+  font-size: 12.5px;
+  color: var(--ht-text-muted);
 }
+
 @media (max-width: 1120px) {
-  .stat-cards {
+  .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 760px) {
-  .overview-panel {
-    padding: 14px;
-  }
-  .stat-cards {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .issue-item {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .quick-links .el-button {
-    min-height: 36px;
+
+@media (max-width: 640px) {
+  .kpi-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

@@ -10,12 +10,28 @@ try {
       viewport: { width, height: 800 },
       isMobile: width === 375,
     });
-    page.setDefaultTimeout(5000);
+    page.setDefaultTimeout(6000);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
+    const goMenu = async (label) => {
+      if (width < 960) {
+        await page.getByRole("button", { name: "打开导航" }).click();
+      }
+      await page
+        .getByRole("navigation", { name: "后台导航" })
+        .getByRole("button", { name: new RegExp("^" + label) })
+        .click();
+    };
+    const signOut = async () => {
+      if (width < 960) {
+        await page.getByRole("button", { name: "打开导航" }).click();
+      }
+      await click("退出");
+    };
     await page.goto("http://127.0.0.1:" + HOMETV_PORT);
     await page.getByPlaceholder("维护密码").fill(ADMIN_PASSWORD);
     await click("登录");
+    await goMenu("直播频道");
     const title = "测试频道" + width;
     await click("添加频道");
     await page.getByPlaceholder("频道名称").fill(title);
@@ -33,7 +49,7 @@ try {
     }
     await page.getByText("确认频道信息和线路可向所有人公开").click();
     await click("保存草稿");
-    await page.getByText(title, { exact: true }).waitFor();
+    await page.locator("article").getByText(title, { exact: true }).waitFor();
     if (width === 375) await click("设为默认");
     await page.getByText("默认频道", { exact: true }).waitFor();
     assert(
@@ -41,6 +57,7 @@ try {
         () => document.documentElement.scrollWidth <= innerWidth,
       ),
     );
+    await goMenu("影视源管理");
     await click("添加片库");
     await page.getByPlaceholder("片库名称").fill("电影库" + width);
     await page
@@ -50,8 +67,9 @@ try {
     await click("保存片库");
     await click("停用");
     await click("启用");
+    await goMenu("直播频道");
     if (width === 375) {
-      await page.locator("summary").filter({ hasText: "播放策略" }).click();
+      await click("播放策略");
       const threshold = page.locator(".policy input").first();
       await threshold.fill("4500");
       await threshold.blur();
@@ -78,6 +96,7 @@ try {
     await page.getByRole("dialog").waitFor({ state: "hidden" });
     await click("发布配置");
     await page
+      .locator("#section-channels")
       .getByText("已发布 v" + (width === 375 ? 2 : 1), { exact: true })
       .waitFor();
     const data = await page.evaluate(() =>
@@ -86,6 +105,7 @@ try {
     assert.equal(data.guide.length, width === 375 ? 2 : 1);
     assert.equal(data.guide.at(-1).title, "早间新闻");
     assert.equal(data.catalogs[0].type, "cms");
+    await goMenu("影视源管理");
     await click("删除片库");
     await click("确认删除");
     await page
@@ -96,6 +116,7 @@ try {
       title,
     );
     if (width === 375) {
+      await goMenu("直播频道");
       assert.equal(data.playback.firstFrameMs, 4500);
       const selected = data.channels.find(
         (c) => c.id === data.defaultChannelId,
@@ -116,7 +137,10 @@ try {
           .getByRole("button", { name: "恢复此版本" })
           .click();
         await click("恢复并发布");
-        await page.getByText("已发布 v" + to, { exact: true }).waitFor();
+        await page
+          .locator("#section-channels")
+          .getByText("已发布 v" + to, { exact: true })
+          .waitFor();
         const restored = await page.evaluate(() =>
           fetch("/config.json").then((r) => r.json()),
         );
@@ -136,7 +160,7 @@ try {
         .getByText("编辑测试", { exact: true })
         .waitFor({ state: "detached" });
       assert.equal(await page.locator("article").count(), 1);
-      await page.getByText("订阅导入与刷新").click();
+      await goMenu("订阅刷新");
       await page
         .getByPlaceholder("粘贴 M3U、TXT 或 JSON")
         .fill("新闻,https://tv.example.org/a\n新闻,https://tv.example.org/b");
@@ -144,6 +168,7 @@ try {
       await page.getByText("合并 1 条重复项").waitFor();
       await page.getByText("确认订阅内容可公开").click();
       await click("导入草稿");
+      await goMenu("直播频道");
       const added = page.locator("article").last();
       await added.getByText("新闻", { exact: true }).waitFor();
       await added.getByText("删除").click();
@@ -156,9 +181,7 @@ try {
         await page.evaluate(() => fetch("/config.json").then((r) => r.json())),
         data,
       );
-    }
-    if (width === 375) {
-      await page.locator("#section-updates > summary").click();
+      await goMenu("应用更新");
       await page.getByLabel("版本号").fill("2");
       await page.getByLabel("版本名称").fill("1.0");
       await page.getByLabel("更新说明").fill("改善换台");
@@ -175,7 +198,7 @@ try {
       assert.equal(release.mode, "recommended");
       assert.equal(release.notes, "改善换台");
     }
-    await click("退出");
+    await signOut();
     await page.close();
     console.log(width, "通过");
   }

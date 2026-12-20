@@ -11,23 +11,33 @@ try {
     page.setDefaultTimeout(6000);
     const click = (name) =>
       page.getByRole("button", { name, exact: true }).click();
+    const goMenu = async (label) => {
+      if (width < 960) {
+        await page.getByRole("button", { name: "打开导航" }).click();
+      }
+      await page
+        .getByRole("navigation", { name: "后台导航" })
+        .getByRole("button", { name: new RegExp("^" + label) })
+        .click();
+    };
     await page.goto("http://127.0.0.1:" + HOMETV_PORT);
     await page.getByPlaceholder("维护密码").fill(ADMIN_PASSWORD);
     await click("登录");
+    await goMenu("影视源管理");
+    await page.locator("#section-catalogs").waitFor();
+    assert.equal(await page.locator("#section-overview").count(), 0);
     await click("导入源列表");
     const sources = ["甲", "乙"].map((name, i) => ({
       name,
       url: "https://tv.example.org/" + width + "/" + i,
     }));
-    await page
-      .getByLabel("选择 JSON 文件")
-      .setInputFiles({
-        name: "sources.json",
-        mimeType: "application/json",
-        buffer: Buffer.from(
-          JSON.stringify({ version: 2, sources: [...sources, sources[0]] }),
-        ),
-      });
+    await page.getByLabel("选择 JSON 文件").setInputFiles({
+      name: "sources.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        JSON.stringify({ version: 2, sources: [...sources, sources[0]] }),
+      ),
+    });
     await click("预览片源");
     await page.getByText("重复 1", { exact: true }).waitFor();
     await page.getByText("确认所选接口可公开").click();

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
-import { ElButton, ElMessage } from "element-plus";
+import { computed, onMounted, ref, watch } from "vue";
+import { ElButton, ElInput, ElMessage } from "element-plus";
+import { Connection, Refresh, Search } from "@element-plus/icons-vue";
 import {
   authenticated,
   request,
@@ -16,6 +17,8 @@ const emit = defineEmits<{ expired: []; changed: [] }>();
 
 const state = ref<HealthSnapshot>();
 const busy = ref(false);
+const keyword = ref("");
+const filterMode = ref<"all" | "issue" | "family">("all");
 
 function formatTime(ts: number | null): string {
   if (!ts) return "尚未检测";
@@ -36,6 +39,36 @@ function statusLabel(line: HealthLine): string {
   }
   return "未检测";
 }
+
+function statusPillClass(line: HealthLine): string {
+  if (line.status === "ok") return "ht-pill-ok";
+  if (line.status === "failed") {
+    return line.familyOnly ? "ht-pill-indigo" : "ht-pill-danger";
+  }
+  return "ht-pill-neutral";
+}
+
+const filteredChannels = computed(() => {
+  const list = state.value?.channels ?? [];
+  const q = keyword.value.trim().toLowerCase();
+  return list.filter((ch) => {
+    if (filterMode.value === "issue") {
+      if (!ch.lines.some((l) => l.status === "failed" || l.degraded)) {
+        return false;
+      }
+    } else if (filterMode.value === "family") {
+      if (!ch.familyOnly && !ch.lines.some((l) => l.familyOnly)) {
+        return false;
+      }
+    }
+    if (!q) return true;
+    return (
+      ch.name.toLowerCase().includes(q) ||
+      ch.group.toLowerCase().includes(q) ||
+      ch.lines.some((l) => l.url.toLowerCase().includes(q))
+    );
+  });
+});
 
 async function run(action: () => Promise<void>) {
   if (busy.value) return;
@@ -107,20 +140,23 @@ watch(
 </script>
 
 <template>
-  <section id="section-health" class="health-panel">
-    <header>
+  <section id="section-health" class="ht-page">
+    <header class="ht-page-header">
       <div>
-        <h2>播放源健康检测</h2>
-        <small>
-          探测来源：服务端 · 连续失败
-          {{ state?.degradeThreshold ?? 2 }} 次自动降级（家庭专属线路除外） ·
-          最近检测：{{ formatTime(state?.lastCheckedAt ?? null) }}
-        </small>
+        <h1 class="ht-page-title">播放源健康检测</h1>
+        <p class="ht-page-desc">
+          探测来源：服务端 · 连续失败 {{ state?.degradeThreshold ?? 2 }} 次自动降级（家庭专属线路除外） · 最近检测：{{
+            formatTime(state?.lastCheckedAt ?? null)
+          }}
+        </p>
       </div>
-      <div class="actions">
-        <el-button :disabled="busy" @click="run(load)">刷新状态</el-button>
+      <div class="ht-page-actions">
+        <el-button :icon="Refresh" :disabled="busy" @click="run(load)"
+          >刷新状态</el-button
+        >
         <el-button
           type="primary"
+          :icon="Connection"
           :loading="busy"
           :disabled="!state?.channels.length"
           @click="checkAll"
@@ -129,107 +165,157 @@ watch(
       </div>
     </header>
 
-    <p class="notice">
+    <p class="ht-banner ht-banner-info">
       {{
         state?.probeNotice ??
         "检测结果仅代表服务器所在网络，家庭专属线路以电视端实际播放为准。"
       }}
     </p>
 
-    <div v-if="state" class="summary-grid">
-      <div class="stat">
-        <span>线路总数</span>
-        <strong>{{ state.summary.totalLines }}</strong>
+    <div v-if="state" class="ht-metrics">
+      <div class="ht-metric">
+        <span class="ht-metric-label">线路总数</span>
+        <strong class="ht-metric-value">{{ state.summary.totalLines }}</strong>
       </div>
-      <div class="stat ok">
-        <span>正常</span>
-        <strong>{{ state.summary.okLines }}</strong>
+      <div class="ht-metric ht-metric-ok">
+        <span class="ht-metric-label">正常可用</span>
+        <strong class="ht-metric-value">{{ state.summary.okLines }}</strong>
       </div>
-      <div class="stat warn">
-        <span>失败 / 不可达</span>
-        <strong>{{ state.summary.failedLines }}</strong>
+      <div class="ht-metric ht-metric-danger">
+        <span class="ht-metric-label">失败 / 不可达</span>
+        <strong class="ht-metric-value">{{ state.summary.failedLines }}</strong>
       </div>
-      <div class="stat degraded">
-        <span>已降级</span>
-        <strong>{{ state.summary.degradedLines }}</strong>
+      <div class="ht-metric ht-metric-warn">
+        <span class="ht-metric-label">已自动降级</span>
+        <strong class="ht-metric-value">{{
+          state.summary.degradedLines
+        }}</strong>
       </div>
-      <div class="stat family">
-        <span>家庭专属</span>
-        <strong>{{ state.summary.familyOnlyLines }}</strong>
+      <div class="ht-metric ht-metric-indigo">
+        <span class="ht-metric-label">家庭专属</span>
+        <strong class="ht-metric-value">{{
+          state.summary.familyOnlyLines
+        }}</strong>
       </div>
     </div>
 
-    <p v-if="state && !state.channels.length" class="empty">
-      暂无直播频道，请先在上方添加频道后再执行健康检测。
-    </p>
-
-    <div v-if="state && state.channels.length" class="channel-list">
-      <div
-        v-for="ch in state.channels"
-        :key="ch.channelId"
-        class="channel-card"
-      >
-        <div class="channel-head">
-          <div class="channel-title">
-            <strong>{{ ch.name }} · {{ ch.group }}</strong>
-            <span v-if="ch.familyOnly" class="badge family">家庭专属频道</span>
-          </div>
-          <el-button
-            link
-            type="primary"
-            :disabled="busy"
-            @click="checkChannel(ch)"
-            >仅测此台</el-button
+    <div v-if="state" class="ht-card">
+      <div class="filter-bar">
+        <div class="seg-tabs">
+          <button
+            type="button"
+            class="seg-btn"
+            :class="{ active: filterMode === 'all' }"
+            @click="filterMode = 'all'"
           >
+            全部频道
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            :class="{ active: filterMode === 'issue' }"
+            @click="filterMode = 'issue'"
+          >
+            仅看异常 / 降级
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            :class="{ active: filterMode === 'family' }"
+            @click="filterMode = 'family'"
+          >
+            仅看家庭专属
+          </button>
         </div>
+        <div class="search-box">
+          <el-input
+            v-model="keyword"
+            placeholder="搜索频道名、分类或线路地址"
+            :prefix-icon="Search"
+            clearable
+          />
+        </div>
+      </div>
 
-        <div class="line-list">
-          <div v-for="line in ch.lines" :key="line.lineId" class="line-item">
-            <div class="line-top">
-              <div class="badges">
-                <span class="badge" :class="line.status">{{
-                  statusLabel(line)
-                }}</span>
-                <span v-if="line.degraded" class="badge degraded"
-                  >已降级（顺位 {{ line.originalPriority }} →
-                  {{ line.effectivePriority }}）</span
-                >
-                <span v-else class="badge neutral"
-                  >优先级 {{ line.effectivePriority }}</span
-                >
-                <span v-if="line.familyOnly" class="badge family"
-                  >家庭专属</span
+      <div v-if="!state.channels.length" class="ht-empty">
+        暂无直播频道，请先在「直播频道」中添加频道后再执行健康检测。
+      </div>
+
+      <div v-else-if="!filteredChannels.length" class="ht-empty">
+        当前筛选条件下没有匹配的频道或线路。
+      </div>
+
+      <div v-else class="channel-list">
+        <div
+          v-for="ch in filteredChannels"
+          :key="ch.channelId"
+          class="channel-card"
+        >
+          <div class="channel-head">
+            <div class="channel-title">
+              <strong>{{ ch.name }}</strong>
+              <span class="ht-pill ht-pill-neutral">{{ ch.group }}</span>
+              <span v-if="ch.familyOnly" class="ht-pill ht-pill-indigo"
+                >家庭专属频道</span
+              >
+            </div>
+            <el-button
+              link
+              type="primary"
+              :disabled="busy"
+              @click="checkChannel(ch)"
+              >仅测此台</el-button
+            >
+          </div>
+
+          <div class="line-list">
+            <div v-for="line in ch.lines" :key="line.lineId" class="line-item">
+              <div class="line-top">
+                <div class="badges">
+                  <span class="ht-pill" :class="statusPillClass(line)">{{
+                    statusLabel(line)
+                  }}</span>
+                  <span v-if="line.degraded" class="ht-pill ht-pill-warn"
+                    >已降级（顺位 {{ line.originalPriority }} →
+                    {{ line.effectivePriority }}）</span
+                  >
+                  <span v-else class="ht-pill ht-pill-neutral"
+                    >优先级 {{ line.effectivePriority }}</span
+                  >
+                  <span v-if="line.familyOnly" class="ht-pill ht-pill-indigo"
+                    >家庭专属</span
+                  >
+                </div>
+                <el-button
+                  link
+                  size="small"
+                  :disabled="busy || ch.familyOnly"
+                  @click="toggleFamilyOnly(ch, line)"
+                  >{{
+                    line.familyOnly ? "取消家庭专属" : "标为家庭专属"
+                  }}</el-button
                 >
               </div>
-              <el-button
-                link
-                size="small"
-                :disabled="busy || ch.familyOnly"
-                @click="toggleFamilyOnly(ch, line)"
-                >{{
-                  line.familyOnly ? "取消家庭专属" : "标为家庭专属"
-                }}</el-button
-              >
-            </div>
 
-            <div class="line-url">{{ line.url }}</div>
+              <div class="line-url ht-mono">{{ line.url }}</div>
 
-            <div class="line-meta">
-              <span
-                >延迟：{{
-                  line.latencyMs != null ? line.latencyMs + " ms" : "-"
-                }}</span
-              >
-              <span>分辨率：{{ line.resolution ?? "-" }}</span>
-              <span>连续失败：{{ line.consecutiveFailures }}</span>
-              <span>检测时间：{{ formatTime(line.checkedAt) }}</span>
-            </div>
+              <div class="line-meta">
+                <span
+                  >延迟：{{
+                    line.latencyMs != null ? line.latencyMs + " ms" : "-"
+                  }}</span
+                >
+                <span>分辨率：{{ line.resolution ?? "-" }}</span>
+                <span>连续失败：{{ line.consecutiveFailures }}</span>
+                <span>检测时间：{{ formatTime(line.checkedAt) }}</span>
+              </div>
 
-            <div v-if="line.note || line.error" class="line-note">
-              <span v-if="line.note" class="note-text">{{ line.note }}</span>
-              <span v-if="line.error" class="error-text"
-                >摘要：{{ line.error }}</span
-              >
+              <div v-if="line.note || line.error" class="line-note">
+                <span v-if="line.note" class="note-text">{{ line.note }}</span>
+                <span v-if="line.error" class="error-text"
+                  >摘要：{{ line.error }}</span
+                >
+              </div>
             </div>
           </div>
         </div>
@@ -239,72 +325,63 @@ watch(
 </template>
 
 <style scoped>
-.health-panel {
-  margin-top: 24px;
-}
-.health-panel header {
-  margin-bottom: 12px;
-}
-h2 {
-  margin: 0 0 6px;
-  font-size: 20px;
-}
-.actions {
+.filter-bar {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.seg-tabs {
+  display: inline-flex;
+  background: var(--ht-surface-subtle);
+  border: 1px solid var(--ht-border);
+  padding: 3px;
+  border-radius: 10px;
+  gap: 2px;
   flex-wrap: wrap;
 }
-.notice {
-  margin: 0 0 16px;
-  padding: 10px 12px;
-  background: #f0f5fc;
-  color: #214a80;
-  border-radius: 8px;
+
+.seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--ht-text-secondary);
+  font: inherit;
   font-size: 13px;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
 }
-.summary-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 10px;
-  margin-bottom: 18px;
+
+.seg-btn.active {
+  background: var(--ht-surface);
+  color: var(--ht-primary);
+  font-weight: 600;
+  box-shadow: var(--ht-shadow-xs);
 }
-.stat {
-  background: #f7f9fc;
-  border-radius: 10px;
-  padding: 10px 12px;
-  display: grid;
-  gap: 4px;
+
+.search-box {
+  width: min(280px, 100%);
+  flex: 0 1 280px;
 }
-.stat span {
-  font-size: 12px;
-  color: #627089;
-}
-.stat strong {
-  font-size: 20px;
-  color: #182337;
-}
-.stat.ok strong {
-  color: #127251;
-}
-.stat.warn strong {
-  color: #b43c3c;
-}
-.stat.degraded strong {
-  color: #b86600;
-}
-.stat.family strong {
-  color: #234674;
-}
+
 .channel-list {
   display: grid;
   gap: 14px;
 }
+
 .channel-card {
+  border: 1px solid var(--ht-border);
+  border-radius: var(--ht-radius-md);
+  padding: 16px;
+  background: var(--ht-surface-subtle);
   display: grid;
-  gap: 10px;
-  padding: 14px 0;
-  border-top: 1px solid #edf0f6;
+  gap: 12px;
 }
+
 .channel-head {
   display: flex;
   align-items: center;
@@ -312,26 +389,33 @@ h2 {
   gap: 10px;
   flex-wrap: wrap;
 }
+
 .channel-title {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  min-width: 0;
 }
+
+.channel-title strong {
+  font-size: 15px;
+  color: var(--ht-text);
+}
+
 .line-list {
   display: grid;
   gap: 10px;
 }
+
 .line-item {
-  background: #f8fafd;
-  border: 1px solid #e7edf6;
-  border-radius: 10px;
-  padding: 12px;
+  background: var(--ht-surface);
+  border: 1px solid var(--ht-border);
+  border-radius: var(--ht-radius-sm);
+  padding: 12px 14px;
   display: grid;
   gap: 8px;
-  min-width: 0;
 }
+
 .line-top {
   display: flex;
   align-items: center;
@@ -339,72 +423,45 @@ h2 {
   gap: 8px;
   flex-wrap: wrap;
 }
+
 .badges {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
 }
-.badge {
-  display: inline-block;
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-.badge.ok {
-  background: #e7f6ee;
-  color: #127251;
-}
-.badge.failed {
-  background: #fdecec;
-  color: #ad2828;
-}
-.badge.unknown,
-.badge.neutral {
-  background: #edf0f6;
-  color: #4f5e76;
-}
-.badge.degraded {
-  background: #fff3e0;
-  color: #9a5700;
-}
-.badge.family {
-  background: #e5effd;
-  color: #1f4f94;
-}
+
 .line-url {
-  font-size: 13px;
-  color: #2c3a52;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  color: var(--ht-text-secondary);
 }
+
 .line-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
-  font-size: 12px;
-  color: #5a6880;
+  gap: 6px 16px;
+  font-size: 12.5px;
+  color: var(--ht-text-muted);
 }
+
 .line-note {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
-  font-size: 12px;
-  overflow-wrap: anywhere;
+  font-size: 12.5px;
 }
+
 .note-text {
-  color: #1f4f94;
+  color: var(--ht-indigo);
 }
+
 .error-text {
-  color: #ad2828;
+  color: var(--ht-danger);
 }
-@media (max-width: 760px) {
-  .summary-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .health-panel {
-    padding: 14px;
+
+@media (max-width: 640px) {
+  .search-box {
+    flex: 1 1 100%;
+    width: 100%;
   }
 }
 </style>

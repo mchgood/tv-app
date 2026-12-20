@@ -9,7 +9,7 @@ import {
   ElMessage,
   ElMessageBox,
 } from "element-plus";
-import { Plus } from "@element-plus/icons-vue";
+import { Plus, Refresh } from "@element-plus/icons-vue";
 import {
   authenticated,
   request,
@@ -92,6 +92,14 @@ const candidateChannels = computed(() =>
     : props.globalChannels.map((c) => ({ id: c.id, name: c.name })),
 );
 
+const allBlockableChannels = computed(() => [
+  ...new Map(
+    [...props.globalChannels, ...candidateChannels.value].map(
+      (c) => [c.id, c] as const,
+    ),
+  ).values(),
+]);
+
 async function run(action: () => Promise<void>) {
   if (busy.value) return;
   busy.value = true;
@@ -122,6 +130,7 @@ const currentPin = ref("");
 const newPin = ref("");
 const protectedGroup = ref(false);
 const clearPin = ref(false);
+
 function resetFamily(group?: DeviceGroup) {
   const family = group?.overrides.family;
   channelsBlocked.value = [...(family?.blockedChannels ?? [])];
@@ -131,9 +140,14 @@ function resetFamily(group?: DeviceGroup) {
   clearPin.value = false;
   currentPin.value = newPin.value = "";
 }
+
 function terms(text: string) {
-  return text.split(/[,，\n]/).map(t => t.trim()).filter(Boolean);
+  return text
+    .split(/[,，\n]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
 }
+
 function openCreate() {
   resetFamily();
   editingGroupId.value = null;
@@ -280,7 +294,12 @@ function removeGroup(group: DeviceGroup) {
       { confirmButtonText: "确认删除", cancelButtonText: "取消" },
     );
     const pin = group.overrides.family?.pinRequired
-      ? (await ElMessageBox.prompt("输入当前家庭 PIN", "删除分组", { inputType: "password" })).value : undefined;
+      ? (
+          await ElMessageBox.prompt("输入当前家庭 PIN", "删除分组", {
+            inputType: "password",
+          })
+        ).value
+      : undefined;
     await request("groups/" + group.groupId, "DELETE", { currentPin: pin });
     ElMessage.success("分组已删除，组内设备已回到全局默认组");
     await load();
@@ -319,39 +338,70 @@ onMounted(() => run(load));
 </script>
 
 <template>
-  <section class="groups-section">
-    <header>
+  <section id="section-groups" class="ht-page">
+    <header class="ht-page-header">
       <div>
-        <h2>家庭分组</h2>
-        <small>未覆盖项自动继承全局已发布配置，分组专属线路不会写入公开配置</small>
+        <h1 class="ht-page-title">家庭分组</h1>
+        <p class="ht-page-desc">
+          按不同房间或家庭成员定制默认频道、专属播放源、功能开关与家长 PIN 限制；未覆盖项自动继承全局配置。
+        </p>
       </div>
-      <div class="actions">
-        <el-button :disabled="busy" @click="run(load)">刷新分组</el-button>
-        <el-button type="primary" :icon="Plus" :disabled="busy" @click="openCreate"
+      <div class="ht-page-actions">
+        <el-button :icon="Refresh" :disabled="busy" @click="run(load)"
+          >刷新分组</el-button
+        >
+        <el-button
+          type="primary"
+          :icon="Plus"
+          :disabled="busy"
+          @click="openCreate"
           >新建分组</el-button
         >
       </div>
     </header>
 
-    <p v-if="!groups.length">
-      尚未创建家庭分组。新登记设备默认使用全局配置，可按家庭创建分组覆盖默认台、播放源与功能开关。
+    <p class="ht-banner ht-banner-info">
+      分组专属线路与家庭限制仅下发给受限鉴权设备，绝不会写入公开配置 `/config.json`。
     </p>
 
-    <div v-for="group in groups" :key="group.groupId" class="group-row">
-      <div class="group-info">
-        <div class="group-title">
-          <strong>{{ group.name }}</strong>
-          <mark>{{ group.deviceCount }} 台设备</mark>
-        </div>
-        <small>{{ summarize(group) }}</small>
+    <div class="ht-card">
+      <div v-if="!groups.length" class="ht-empty">
+        尚未创建家庭分组。新登记设备默认使用全局配置，点击右上角「新建分组」开始按家庭定制。
       </div>
-      <div class="group-ops">
-        <el-button :disabled="busy" link type="primary" @click="openEdit(group)"
-          >编辑配置</el-button
-        >
-        <el-button :disabled="busy" link type="danger" @click="removeGroup(group)"
-          >删除</el-button
-        >
+
+      <div v-else class="group-list">
+        <div v-for="group in groups" :key="group.groupId" class="group-row">
+          <div class="group-info">
+            <div class="group-title">
+              <strong>{{ group.name }}</strong>
+              <span class="ht-pill ht-pill-primary"
+                >{{ group.deviceCount }} 台设备</span
+              >
+              <span
+                v-if="group.overrides.family?.pinRequired"
+                class="ht-pill ht-pill-indigo"
+                >已设 PIN</span
+              >
+            </div>
+            <small class="group-summary">{{ summarize(group) }}</small>
+          </div>
+          <div class="group-ops">
+            <el-button
+              :disabled="busy"
+              link
+              type="primary"
+              @click="openEdit(group)"
+              >编辑配置</el-button
+            >
+            <el-button
+              :disabled="busy"
+              link
+              type="danger"
+              @click="removeGroup(group)"
+              >删除</el-button
+            >
+          </div>
+        </div>
       </div>
     </div>
 
@@ -359,11 +409,11 @@ onMounted(() => run(load));
       v-model="editing"
       @closed="resetFamily()"
       :title="editingGroupId ? '编辑家庭分组' : '新建家庭分组'"
-      width="min(560px, 94vw)"
+      width="min(600px, 94vw)"
     >
-      <form class="group-form" @submit.prevent="submitGroup">
-        <label class="field">
-          <span>分组名称</span>
+      <form class="ht-dialog-form group-form" @submit.prevent="submitGroup">
+        <label class="ht-field">
+          <span class="ht-field-label">分组名称</span>
           <el-input
             v-model.trim="groupName"
             maxlength="64"
@@ -371,7 +421,7 @@ onMounted(() => run(load));
           />
         </label>
 
-        <div class="block">
+        <div class="form-block">
           <el-checkbox
             v-model="overrideChannels"
             @change="(val) => toggleOverrideChannels(Boolean(val))"
@@ -425,9 +475,9 @@ onMounted(() => run(load));
           </div>
         </div>
 
-        <label class="field">
-          <span>覆盖默认频道</span>
-          <select v-model="defaultChannelId" class="native-select">
+        <label class="ht-field">
+          <span class="ht-field-label">覆盖默认频道</span>
+          <select v-model="defaultChannelId" class="ht-select">
             <option value="">继承全局默认频道</option>
             <option
               v-for="ch in candidateChannels"
@@ -439,16 +489,16 @@ onMounted(() => run(load));
           </select>
         </label>
 
-        <div class="block">
+        <div class="form-block">
           <span class="block-title">功能开关覆盖（未修改项继承全局）</span>
           <div class="features-grid">
             <label
               v-for="item in FEATURE_META"
               :key="item.key"
-              class="feature-item"
+              class="ht-field"
             >
-              <span>{{ item.label }}</span>
-              <select v-model="featureStates[item.key]" class="native-select">
+              <span class="ht-field-hint">{{ item.label }}</span>
+              <select v-model="featureStates[item.key]" class="ht-select">
                 <option value="inherit">继承全局</option>
                 <option value="on">开启</option>
                 <option value="off">关闭</option>
@@ -457,18 +507,55 @@ onMounted(() => run(load));
           </div>
         </div>
 
-        <div class="block">
-          <strong>家庭限制 · 默认过滤成人内容</strong>
-          <span>禁止观看的频道（含公开回退频道）</span>
-          <el-checkbox v-for="ch in [...new Map([...globalChannels, ...candidateChannels].map(c => [c.id, c] as const)).values()]" :key="ch.id"
-            :model-value="channelsBlocked.includes(ch.id)" @change="v => channelsBlocked = v ? [...channelsBlocked, ch.id] : channelsBlocked.filter(id => id !== ch.id)">{{ ch.name }}</el-checkbox>
-          <el-input v-model="categories" type="textarea" placeholder="禁止的影视分类，每行一个；启用后隐藏无分类内容" />
-          <el-input v-model="keywords" type="textarea" placeholder="禁止的影视关键词，每行一个" />
-          <el-input v-if="protectedGroup" v-model="currentPin" type="password" autocomplete="off" placeholder="当前家庭 PIN（修改必填）" />
-          <el-checkbox v-if="protectedGroup" v-model="clearPin">取消 PIN 保护</el-checkbox>
-          <el-input v-if="!clearPin" v-model="newPin" type="password" autocomplete="new-password" placeholder="新 PIN，4 至 8 位数字，留空不变" />
+        <div class="form-block">
+          <span class="block-title">家庭限制 · 默认过滤成人内容</span>
+          <span class="ht-field-hint">禁止观看的频道（含公开回退频道）</span>
+          <div v-if="allBlockableChannels.length" class="blocked-channels">
+            <el-checkbox
+              v-for="ch in allBlockableChannels"
+              :key="ch.id"
+              :model-value="channelsBlocked.includes(ch.id)"
+              @change="
+                (v) =>
+                  (channelsBlocked = v
+                    ? [...channelsBlocked, ch.id]
+                    : channelsBlocked.filter((id) => id !== ch.id))
+              "
+              >{{ ch.name }}</el-checkbox
+            >
+          </div>
+          <el-input
+            v-model="categories"
+            type="textarea"
+            :rows="2"
+            placeholder="禁止的影视分类，每行一个；启用后隐藏无分类内容"
+          />
+          <el-input
+            v-model="keywords"
+            type="textarea"
+            :rows="2"
+            placeholder="禁止的影视关键词，每行一个"
+          />
+          <el-input
+            v-if="protectedGroup"
+            v-model="currentPin"
+            type="password"
+            autocomplete="off"
+            placeholder="当前家庭 PIN（修改必填）"
+          />
+          <el-checkbox v-if="protectedGroup" v-model="clearPin"
+            >取消 PIN 保护</el-checkbox
+          >
+          <el-input
+            v-if="!clearPin"
+            v-model="newPin"
+            type="password"
+            autocomplete="new-password"
+            placeholder="新 PIN，4 至 8 位数字，留空不变"
+          />
         </div>
-        <div class="dialog-footer">
+
+        <div class="ht-dialog-footer">
           <el-button @click="editing = false">取消</el-button>
           <el-button
             type="primary"
@@ -484,101 +571,125 @@ onMounted(() => run(load));
 </template>
 
 <style scoped>
-.groups-section {
-  margin-top: 20px;
+.group-list {
+  display: grid;
 }
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
+
 .group-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 14px 0;
-  border-top: 1px solid #edf0f6;
+  padding: 15px 10px;
+  border-top: 1px solid var(--ht-border);
+  border-radius: var(--ht-radius-sm);
 }
+
+.group-row:first-child {
+  border-top: 0;
+}
+
+.group-row:hover {
+  background: var(--ht-surface-subtle);
+}
+
 .group-info {
   display: grid;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
-  flex: 1 1 220px;
+  flex: 1 1 240px;
 }
+
 .group-title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.group-title strong {
+  font-size: 15px;
+  color: var(--ht-text);
+}
+
+.group-summary {
+  font-size: 13px;
+  color: var(--ht-text-muted);
+}
+
 .group-ops {
   display: flex;
   align-items: center;
   gap: 8px;
 }
+
 .group-form {
-  display: grid;
-  gap: 16px;
+  max-height: 72vh;
+  overflow-y: auto;
+  padding-right: 4px;
 }
-.field,
-.block {
+
+.form-block {
   display: grid;
-  gap: 8px;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--ht-radius-md);
+  border: 1px solid var(--ht-border);
+  background: var(--ht-surface-subtle);
 }
+
 .block-title {
+  font-size: 13.5px;
   font-weight: 600;
-  color: #182337;
+  color: var(--ht-text);
 }
-.native-select {
-  width: 100%;
-  max-width: 100%;
-  padding: 8px 10px;
-  border: 1px solid #c0c7d5;
-  border-radius: 4px;
-  background: white;
-  font: inherit;
-  color: #182337;
-}
+
 .channel-editor {
   display: grid;
-  gap: 12px;
+  gap: 10px;
 }
+
 .channel-card {
   display: grid;
   gap: 10px;
   padding: 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  background: #f8fafc;
+  border: 1px solid var(--ht-border);
+  border-radius: var(--ht-radius-sm);
+  background: var(--ht-surface);
 }
+
 .channel-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
+
 .channel-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
+
 .channel-meta > * {
   flex: 1 1 120px;
 }
+
 .features-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 10px;
 }
-.feature-item {
-  display: grid;
-  gap: 6px;
-  font-size: 13px;
-}
-.dialog-footer {
+
+.blocked-channels {
   display: flex;
-  justify-content: flex-end;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  background: var(--ht-surface);
+  border: 1px solid var(--ht-border);
+  border-radius: var(--ht-radius-sm);
 }
 </style>
