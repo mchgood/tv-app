@@ -1,0 +1,23 @@
+services:
+  api:
+    build: ../server
+    restart: unless-stopped
+    environment:
+      HOMETV_DATA: /data
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请设置维护密码}
+      PUBLIC_ORIGINS: ${PUBLIC_ORIGINS:?请设置公开播放来源}
+      SUBSCRIPTION_FEEDS: ${SUBSCRIPTION_FEEDS:-}
+    volumes:
+      - database:/data
+      - public:/data/public
+  web:
+    build: ../admin
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${HOMETV_PORT:-8080}:80"
+    volumes:
+      - public:/public:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+volumes:
+  database:
+  public:

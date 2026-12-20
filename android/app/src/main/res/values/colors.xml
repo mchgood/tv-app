@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 根画布与面板底色（对齐 prototype/tv.css） -->
+    <color name="bg_root">#0A1019</color>
+    <color name="bg_screen">#0B111C</color>
+    <color name="bg_side_panel">#F5081322</color>
+    <color name="bg_dialog">#121F32</color>
+    <color name="bg_dialog_scrim">#BB040912</color>
+    <color name="bg_toast">#EC071423</color>
+    <color name="bg_live_shade_top">#66061322</color>
+    <color name="bg_live_shade_bottom">#ED020A15</color>
+
+    <!-- 文字层级 -->
+    <color name="text_primary">#FFFFFF</color>
+    <color name="text_secondary">#CAD5E6</color>
+    <color name="text_hint">#E4EBF5</color>
+    <color name="text_empty">#BCCDE1</color>
+
+    <!-- 焦点与状态色 -->
+    <color name="focus_fill">#1166DC</color>
+    <color name="focus_stroke">#A5D8FF</color>
+    <color name="focus_card_stroke">#459FFF</color>
+    <color name="accent_active">#75BCFF</color>
+    <color name="brand_icon">#64AEFF</color>
+    <color name="tag_live_bg">#2388FD</color>
+
+    <!-- 按钮与进度条 -->
+    <color name="btn_normal">#1AFFFFFF</color>
+    <color name="btn_side_normal">#0DFFFFFF</color>
+    <color name="progress_track">#47FFFFFF</color>
+    <color name="progress_fill">#55AEFF</color>
+    <color name="divider_subtle">#55FFFFFF</color>
+
+    <!-- 图标底色 -->
+    <color name="ic_launcher_bg">#0F1E33</color>
+</resources>

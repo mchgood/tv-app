@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 字体尺寸（960x540dp TV 基准，三米外清晰可读） -->
+    <dimen name="text_body">18sp</dimen>
+    <dimen name="text_body_elder">22sp</dimen>
+    <dimen name="text_channel_number">56sp</dimen>
+    <dimen name="text_digit_input">42sp</dimen>
+    <dimen name="text_program_title">31sp</dimen>
+    <dimen name="text_panel_title">22sp</dimen>
+    <dimen name="text_brand_title">22sp</dimen>
+    <dimen name="text_brand_sub">13sp</dimen>
+    <dimen name="text_secondary">15sp</dimen>
+    <dimen name="text_hint">14sp</dimen>
+    <dimen name="text_tag">12sp</dimen>
+
+    <!-- 布局与组件尺寸 -->
+    <dimen name="button_padding_v">10dp</dimen>
+    <dimen name="button_padding_h">18dp</dimen>
+    <dimen name="button_radius">8dp</dimen>
+    <dimen name="button_min_height">46dp</dimen>
+    <dimen name="focus_stroke_width">2dp</dimen>
+    <dimen name="dialog_radius">15dp</dimen>
+    <dimen name="dialog_padding">28dp</dimen>
+    <dimen name="dialog_min_width">380dp</dimen>
+    <dimen name="dialog_max_width">640dp</dimen>
+    <dimen name="side_panel_width">250dp</dimen>
+    <dimen name="side_panel_width_elder">300dp</dimen>
+    <dimen name="side_panel_padding">28dp</dimen>
+    <dimen name="channel_list_width">490dp</dimen>
+    <dimen name="channel_list_width_elder">560dp</dimen>
+    <dimen name="favorites_panel_width">380dp</dimen>
+    <dimen name="favorites_panel_width_elder">440dp</dimen>
+    <dimen name="channel_category_width">142dp</dimen>
+    <dimen name="channel_category_width_elder">172dp</dimen>
+    <dimen name="side_item_min_height">46dp</dimen>
+    <dimen name="side_item_min_height_elder">58dp</dimen>
+    <dimen name="side_item_gap">8dp</dimen>
+    <dimen name="brand_icon_size">28dp</dimen>
+    <dimen name="toast_top_margin">36dp</dimen>
+    <dimen name="digit_overlay_margin_top">32dp</dimen>
+    <dimen name="digit_overlay_margin_end">40dp</dimen>
+
+    <!-- 换台信息栏（底部半透明条，三米外清晰可读） -->
+    <dimen name="info_bar_padding_h">40dp</dimen>
+    <dimen name="info_bar_padding_top">44dp</dimen>
+    <dimen name="info_bar_padding_bottom">24dp</dimen>
+    <dimen name="info_bar_logo_width">84dp</dimen>
+    <dimen name="info_bar_logo_height">56dp</dimen>
+    <dimen name="info_bar_clock_text">24sp</dimen>
+    <dimen name="info_bar_program_text">19sp</dimen>
+    <dimen name="info_bar_next_min_width">210dp</dimen>
+    <dimen name="info_bar_progress_height">5dp</dimen>
+    <dimen name="player_options_panel_width">420dp</dimen>
+</resources>

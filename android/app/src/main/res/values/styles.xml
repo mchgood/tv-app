@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.HomeTV" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/bg_root</item>
+        <item name="android:colorBackground">@color/bg_root</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="colorPrimary">@color/focus_fill</item>
+        <item name="colorPrimaryDark">@color/bg_root</item>
+        <item name="colorAccent">@color/accent_active</item>
+    </style>
+
+    <style name="HomeTvActionButton">
+        <item name="android:background">@drawable/bg_focus_button</item>
+        <item name="android:textColor">@color/text_primary</item>
+        <item name="android:textSize">@dimen/text_body</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:paddingLeft">@dimen/button_padding_h</item>
+        <item name="android:paddingRight">@dimen/button_padding_h</item>
+        <item name="android:paddingTop">@dimen/button_padding_v</item>
+        <item name="android:paddingBottom">@dimen/button_padding_v</item>
+        <item name="android:minHeight">@dimen/button_min_height</item>
+        <item name="android:gravity">center</item>
+        <item name="android:focusable">true</item>
+        <item name="android:focusableInTouchMode">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:textAllCaps">false</item>
+    </style>
+</resources>

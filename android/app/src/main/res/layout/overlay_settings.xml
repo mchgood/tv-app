@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settingsOverlayRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_screen"
+    android:clickable="true"
+    android:focusable="false"
+    android:orientation="vertical"
+    android:paddingLeft="48dp"
+    android:paddingTop="36dp"
+    android:paddingRight="48dp"
+    android:paddingBottom="36dp"
+    android:visibility="gone">
+
+    <!-- 顶部标题栏 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/settingsTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/settings_title"
+            android:textColor="@color/text_primary"
+            android:textSize="@dimen/text_panel_title"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/settingsBackHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_back_hint"
+            android:textColor="@color/text_hint"
+            android:textSize="@dimen/text_hint" />
+    </LinearLayout>
+
+    <!-- 设置项列表 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="28dp"
+        android:orientation="vertical">
+
+        <!-- 开机自动启动开关条目（蓝色焦点，三米可读大字） -->
+        <LinearLayout
+            android:id="@+id/settingsAutoStartItem"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_focus_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:gravity="center_vertical"
+            android:minHeight="60dp"
+            android:nextFocusDown="@+id/settingsUpdate"
+            android:orientation="horizontal"
+            android:paddingLeft="22dp"
+            android:paddingTop="14dp"
+            android:paddingRight="22dp"
+            android:paddingBottom="14dp">
+
+            <TextView
+                android:id="@+id/settingsAutoStartLabel"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/settings_auto_start_title"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_body"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/settingsAutoStartValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/settings_state_disabled"
+                android:textColor="@color/accent_active"
+                android:textSize="@dimen/text_body"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 厂商系统限制明确说明 -->
+        <TextView
+            android:id="@+id/settingsAutoStartHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:lineSpacingMultiplier="1.35"
+            android:paddingLeft="6dp"
+            android:paddingRight="6dp"
+            android:text="@string/settings_auto_start_hint"
+            android:textColor="@color/text_secondary"
+            android:textSize="@dimen/text_secondary" />
+
+        <Button
+            android:id="@id/settingsUpdate"
+            style="@style/HomeTvActionButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:nextFocusUp="@id/settingsAutoStartItem"
+            android:nextFocusDown="@+id/settingsDiagnosticsItem"
+            android:text="@string/check_update" />
+
+        <!-- 允许远程故障诊断开关条目（默认关闭，仅在家人明确开启后上报匿名故障信息） -->
+        <LinearLayout
+            android:id="@+id/settingsDiagnosticsItem"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/bg_focus_button"
+            android:clickable="true"
+            android:focusable="true"
+            android:focusableInTouchMode="true"
+            android:gravity="center_vertical"
+            android:minHeight="60dp"
+            android:nextFocusDown="@+id/settingsPlayerOptions"
+            android:nextFocusUp="@id/settingsUpdate"
+            android:orientation="horizontal"
+            android:paddingLeft="22dp"
+            android:paddingTop="14dp"
+            android:paddingRight="22dp"
+            android:paddingBottom="14dp">
+
+            <TextView
+                android:id="@+id/settingsDiagnosticsLabel"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/settings_diagnostics_title"
+                android:textColor="@color/text_primary"
+                android:textSize="@dimen/text_body"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/settingsDiagnosticsValue"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/settings_state_disabled"
+                android:textColor="@color/text_secondary"
+                android:textSize="@dimen/text_body"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 远程故障诊断隐私与范围说明 -->
+        <TextView
+            android:id="@+id/settingsDiagnosticsHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:lineSpacingMultiplier="1.35"
+            android:paddingLeft="6dp"
+            android:paddingRight="6dp"
+            android:text="@string/settings_diagnostics_hint"
+            android:textColor="@color/text_secondary"
+            android:textSize="@dimen/text_secondary" />
+
+        <!-- 返回直播操作按钮 -->
+        <Button
+            android:id="@+id/settingsPlayerOptions"
+            style="@style/HomeTvActionButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="true"
+            android:text="@string/settings_action_player_options" />
+        <Button
+            android:id="@+id/settingsBackButton"
+            style="@style/HomeTvActionButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:nextFocusUp="@id/settingsPlayerOptions"
+            android:text="@string/settings_action_back_to_live" />
+    </LinearLayout>
+</LinearLayout>

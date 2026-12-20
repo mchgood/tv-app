@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 桌面显示名称 -->
+    <string name="app_name">家视</string>
+    <string name="app_subtitle">HomeTV</string>
+
+    <!-- 启动与加载提示 -->
+    <string name="loading_config">正在加载频道配置…</string>
+    <string name="loading_channel">正在连接 %1$s…</string>
+
+    <!-- 首装无缓存配置失败提示（对齐 SPEC.md 与票据 05） -->
+    <string name="error_first_install_title">暂时无法获取频道配置</string>
+    <string name="error_first_install_message">请检查网络连接，应用将自动重试（无需手动填写地址）</string>
+    <string name="action_retry_now">立即重试</string>
+
+    <!-- 全线路失败固定提示（对齐 SPEC.md 与 playback.md） -->
+    <string name="error_playback_title">当前频道暂时无法播放</string>
+    <string name="error_playback_message">按确定键重试，按上下键切换频道</string>
+    <string name="action_reconnect">重新连接</string>
+
+    <!-- 通用轻提示与按键文案 -->
+    <string name="toast_press_back_again_to_exit">再按一次返回键退出家视</string>
+    <string name="toast_trying_backup_line">正在尝试备用线路…</string>
+    <string name="toast_playback_recovered">已恢复播放</string>
+    <string name="toast_channel_not_found">没有这个频道</string>
+    <string name="toast_favorited">已收藏</string>
+    <string name="toast_unfavorited">已取消收藏</string>
+
+    <!-- 换台信息栏文案 -->
+    <string name="info_bar_logo_content_desc">频道台标</string>
+    <string name="info_bar_next_prefix">接下来</string>
+    <string name="info_bar_next_with_time">接下来 %1$s</string>
+    <string name="info_bar_remote_hint">↑ ↓ 换台　·　确定 频道列表　·　← 主菜单</string>
+
+    <!-- 主菜单与双栏频道列表 -->
+    <string name="main_menu_footer_hint">→ 或返回 回到直播 · %1$s</string>
+    <string name="channel_list_title">频道列表</string>
+    <string name="channel_list_footer_hint">左右切换列表 · 长按确定收藏</string>
+    <string name="channel_list_empty_favorites">暂无收藏</string>
+    <string name="channel_list_empty_channels">暂无频道</string>
+    <string name="channel_playing_desc">当前正在播放</string>
+    <string name="channel_favorite_star">★</string>
+
+    <!-- 我的收藏面板 -->
+    <string name="favorites_panel_title">我的收藏</string>
+    <string name="favorites_empty_message">暂无收藏频道，长按确定键可收藏</string>
+    <string name="favorites_action_browse_all">查看全部频道</string>
+    <string name="favorites_footer_hint">确定 选台 · 长按确定 取消收藏 · 返回 关闭</string>
+
+    <!-- 设置面板（票据 09：开机自启与厂商限制提示） -->
+    <string name="settings_title">设置</string>
+    <string name="settings_back_hint">按返回键回到直播</string>
+    <string name="settings_auto_start_title">开机自动启动</string>
+    <string name="settings_state_enabled">已开启</string>
+    <string name="settings_state_disabled">已关闭</string>
+    <string name="settings_auto_start_hint">开机自启受部分电视厂商系统限制，关闭或受限时可从桌面手动打开</string>
+    <string name="settings_auto_start_restricted_toast">当前电视系统限制应用修改自启，仍可从桌面手动打开</string>
+    <string name="settings_diagnostics_title">允许远程故障诊断</string>
+    <string name="settings_diagnostics_hint">默认关闭。仅在明确开启后，于播放异常时上报匿名设备编号、型号、系统及应用版本、配置版本与刷新时间、线路编号、失败原因、解码异常、首帧耗时与卡顿次数；绝不上报观看历史、搜索记录、播放地址或访问凭据。</string>
+    <string name="settings_action_back_to_live">返回直播</string>
+    <string name="check_update">检查应用更新</string>
+    <string name="settings_action_player_options">高级播放菜单</string>
+
+    <!-- 高级播放菜单（票据 25） -->
+    <string name="player_options_title">播放设置</string>
+    <string name="player_options_footer_hint">上下选择 · 确定或左右切换 · 返回关闭</string>
+    <string name="player_options_line">播放线路</string>
+    <string name="player_options_decoder">解码方式</string>
+    <string name="player_options_aspect_ratio">画面比例</string>
+    <string name="player_options_speed">点播倍速</string>
+    <string name="player_options_audio">音轨</string>
+    <string name="player_options_subtitle">字幕</string>
+    <string name="player_options_refresh_config">手动刷新配置</string>
+    <string name="player_options_refresh_action">立即刷新</string>
+    <string name="player_options_refreshing">正在刷新…</string>
+    <string name="player_options_reset">恢复默认</string>
+    <string name="player_options_reset_action">重置参数</string>
+    <string name="player_options_metrics_title">播放信息</string>
+    <string name="player_options_metric_resolution">分辨率</string>
+    <string name="player_options_metric_fps">帧率</string>
+    <string name="player_options_metric_bitrate">实时网速</string>
+</resources>
